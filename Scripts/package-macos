@@ -104,6 +104,11 @@ xcodebuild -project Scadretto.xcodeproj -scheme Scadretto -configuration Release
   || fail "the app build failed; see $work/app-build.log"
 app="$work/stage/Scadretto.app"
 ditto "$work/DerivedData/Build/Products/Release/Scadretto.app" "$app"
+info_plist="$app/Contents/Info.plist"
+[[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$info_plist") == "$version" ]] \
+  || fail "the app bundle does not report version $version."
+[[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$info_plist") == "$build" ]] \
+  || fail "the app bundle does not report build $build."
 
 # Notices: the license files listed in Engine/licenses.lock, from the pinned sources.
 notices="$app/Contents/Resources/Licenses"

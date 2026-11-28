@@ -672,7 +672,14 @@ final class ScadrettoUITests: XCTestCase {
         XCTAssertTrue(path.waitForNonExistence(timeout: 5), "Expected Go to Folder to close")
         save.click()
         let saved = directory.appending(path: "Mounting Plate.scad")
-        waitForFile(saved, toEqual: Data("// copy ".utf8) + example, timeout: 10)
+        let edited = Data("// copy ".utf8) + example
+        waitForFile(saved, toEqual: edited, timeout: 10)
+
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 8), "Expected the saved example to close")
+        let reopened = open(saved, in: app)
+        XCTAssertEqual(reopened.value as? String, String(decoding: edited, as: UTF8.self))
+        waitForText("Preview ready · 1052 triangles", in: app.staticTexts["renderStatus"].firstMatch, timeout: 30)
     }
 
     @MainActor
