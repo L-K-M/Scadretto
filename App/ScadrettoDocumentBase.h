@@ -5,3 +5,6 @@
 @interface ScadrettoDocumentBase : NSDocument
 - (nonnull instancetype)init __attribute__((swift_attr("nonisolated")));
 @end
+
+@interface ScadrettoDocumentController : NSDocumentController
+@end

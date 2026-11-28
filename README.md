@@ -3,7 +3,7 @@
 > [!IMPORTANT]
 > LLM disclosure: This codebase was written with substantial help from large language models: AI coding agents working from the [`AGENTS.md`](AGENTS.md) brief in this repo.
 
-**Latest release:** v<!-- version -->0.1.0<!-- /version --> · [Download](https://github.com/L-K-M/Scadretto/releases/latest)
+**Version:** v<!-- version -->0.1.1<!-- /version --> · [Releases](https://github.com/L-K-M/Scadretto/releases)
 
 A native macOS editor for handwritten OpenSCAD: a code editor and a visual
 CAD editor driven by one source document. Click a feature in the model,
