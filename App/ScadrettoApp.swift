@@ -1,6 +1,7 @@
 import AppKit
 import ScadrettoEngineClient
 import ScadrettoViewport
+import UniformTypeIdentifiers
 
 @main
 @MainActor
@@ -102,6 +103,8 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         saveAs.keyEquivalentModifierMask = [.command, .shift]
         file.addItem(withTitle: "Revert to Saved", action: #selector(ScadrettoDocument.revertToLastSaved(_:)),
                      keyEquivalent: "")
+        file.addItem(.separator())
+        file.addItem(withTitle: "Export STL…", action: #selector(ScadrettoDocument.exportSTL(_:)), keyEquivalent: "")
 
         let edit = addMenu("Edit", to: menu)
         edit.addItem(withTitle: "Undo", action: #selector(ScadrettoDocument.undoSource(_:)), keyEquivalent: "z")
