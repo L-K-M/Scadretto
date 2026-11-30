@@ -1399,6 +1399,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         }
         let panel = NSSavePanel()
         panel.title = "Export STL"
+        panel.prompt = "Export"
         panel.nameFieldLabel = "Export"
         panel.nameFieldStringValue = URL(fileURLWithPath: displayName ?? fileName)
             .deletingPathExtension().lastPathComponent + ".stl"
