@@ -579,6 +579,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         // Undo and redo act in the key window, which gets the selection back.
         let acting = window ?? keyEditor
         let previousSelection = acting?.selection ?? NSRange(location: 0, length: 0)
+        let previousSnapshot = source.snapshot
         let inverted = try source.apply(source.transaction(edits: edits, label: label))
         if inverted.isEmpty { return }
         let mutated = CACurrentMediaTime()
@@ -624,9 +625,10 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             }
         }
 
+        let patch = TextPatch(from: edits, in: previousSnapshot)
         for other in windows {
             other.previewWorkspace.discardPendingComparison()
-            other.show(snapshot, selecting: other === acting ? selection : nil)
+            other.show(snapshot, selecting: other === acting ? selection : nil, patch: patch)
         }
         showEdited()
         preview?.schedule(snapshot, fileURL: fileURL, immediate: location == nil)

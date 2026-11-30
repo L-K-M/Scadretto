@@ -34,9 +34,18 @@ public struct SourceEdit: Equatable, Sendable {
 }
 
 public struct SourceBuffer: Equatable, Sendable {
-    private struct Boundary: Sendable {
-        let byte: Int
-        let utf16: Int
+    /// A byte run whose display width differs from its byte length: a
+    /// non-ASCII UTF-8 scalar, a CRLF pair, or a Unicode line separator. A
+    /// lone LF or CR is one byte and one display unit, so it needs no entry.
+    /// Keeping only the exceptions makes initialization and edits proportional
+    /// to the number of such runs rather than the file length.
+    private struct Scalar: Sendable {
+        let start: Int
+        let end: Int
+        let utf16Start: Int
+        let utf16End: Int
+        /// UTF-16 units minus bytes; negative for a multi-byte scalar.
+        var extra: Int { (utf16End - utf16Start) - (end - start) }
     }
 
     private enum Newline: Sendable {
@@ -67,46 +76,125 @@ public struct SourceBuffer: Equatable, Sendable {
     public let bytes: Data
     public let displayText: String
     public let bomLength: Int
-    private let boundaries: [Boundary]
+    private let scalars: [Scalar]
+    /// `extraPrefix[i]` is the sum of `extra` over `scalars[..<i]`.
+    private let extraPrefix: [Int]
     private let lineEnds: [LineEnd]
+    private let totalExtra: Int
 
     public init(bytes: Data = Data()) throws {
         let raw = Array(bytes)
         let bomLength = raw.starts(with: Self.bom) ? Self.bom.count : 0
-        var boundaries = [Boundary(byte: bomLength, utf16: 0)]
+        var scalars: [Scalar] = []
         var lineEnds: [LineEnd] = []
-        var display: [UInt8] = []
-        display.reserveCapacity(raw.count - bomLength)
+        var displayBytes = [UInt8]()
+        displayBytes.reserveCapacity(raw.count - bomLength)
 
         var byte = bomLength
         var utf16 = 0
+        var runStart = bomLength
+
+        func flushDisplay(upto index: Int) {
+            if index > runStart { displayBytes.append(contentsOf: raw[runStart..<index]) }
+        }
+
         while byte < raw.count {
-            let length = try Self.scalarLength(raw, at: byte)
-            if let separator = Self.separator(raw, at: byte, length: length) {
-                lineEnds.append(LineEnd(offset: utf16, convention: separator.convention))
-                display.append(0x0A)
-                byte += separator.width
-                utf16 += 1
-            } else {
-                display.append(contentsOf: raw[byte..<(byte + length)])
-                byte += length
-                utf16 += length == 4 ? 2 : 1
+            let first = raw[byte]
+            if first < 0x80 {
+                if first == 0x0A {
+                    flushDisplay(upto: byte)
+                    displayBytes.append(0x0A)
+                    lineEnds.append(LineEnd(offset: utf16, convention: .lf))
+                    utf16 += 1
+                    byte += 1
+                    runStart = byte
+                } else if first == 0x0D {
+                    let paired = byte + 1 < raw.count && raw[byte + 1] == 0x0A
+                    flushDisplay(upto: byte)
+                    displayBytes.append(0x0A)
+                    lineEnds.append(LineEnd(offset: utf16, convention: paired ? .crlf : .cr))
+                    if paired {
+                        // CRLF is two bytes but one display unit, so it joins
+                        // the sparse table like a multi-byte scalar.
+                        scalars.append(Scalar(start: byte, end: byte + 2,
+                                              utf16Start: utf16, utf16End: utf16 + 1))
+                    }
+                    utf16 += 1
+                    byte += paired ? 2 : 1
+                    runStart = byte
+                } else {
+                    utf16 += 1
+                    byte += 1
+                }
+                continue
             }
-            boundaries.append(Boundary(byte: byte, utf16: utf16))
+
+            let length: Int
+            switch first {
+            case 0xC2...0xDF: length = 2
+            case 0xE0...0xEF: length = 3
+            case 0xF0...0xF4: length = 4
+            default: throw SourceError.invalidUTF8(byte: byte)
+            }
+            guard length <= raw.count - byte else { throw SourceError.invalidUTF8(byte: byte) }
+            let second = raw[byte + 1]
+            let secondRange: ClosedRange<UInt8>
+            switch first {
+            case 0xE0: secondRange = 0xA0...0xBF
+            case 0xED: secondRange = 0x80...0x9F
+            case 0xF0: secondRange = 0x90...0xBF
+            case 0xF4: secondRange = 0x80...0x8F
+            default: secondRange = 0x80...0xBF
+            }
+            guard secondRange.contains(second) else { throw SourceError.invalidUTF8(byte: byte) }
+            for continuation in (byte + 2)..<(byte + length) {
+                guard (0x80...0xBF).contains(raw[continuation]) else {
+                    throw SourceError.invalidUTF8(byte: byte)
+                }
+            }
+            if first == 0xE2, raw[byte + 1] == 0x80 {
+                let third = raw[byte + 2]
+                if third == 0xA8 || third == 0xA9 {
+                    flushDisplay(upto: byte)
+                    displayBytes.append(0x0A)
+                    lineEnds.append(LineEnd(offset: utf16,
+                                            convention: third == 0xA8 ? .unicodeLine : .unicodeParagraph))
+                    scalars.append(Scalar(start: byte, end: byte + 3,
+                                          utf16Start: utf16, utf16End: utf16 + 1))
+                    utf16 += 1
+                    byte += 3
+                    runStart = byte
+                    continue
+                }
+            }
+            let end = byte + length
+            let units = length == 4 ? 2 : 1
+            scalars.append(Scalar(start: byte, end: end, utf16Start: utf16, utf16End: utf16 + units))
+            utf16 += units
+            byte = end
+        }
+        flushDisplay(upto: raw.count)
+
+        var extraPrefix = [0]
+        extraPrefix.reserveCapacity(scalars.count + 1)
+        for scalar in scalars {
+            extraPrefix.append(extraPrefix[extraPrefix.count - 1] + scalar.extra)
         }
 
         self.bytes = Data(raw)
         self.bomLength = bomLength
-        self.displayText = String(decoding: display, as: UTF8.self)
-        self.boundaries = boundaries
+        self.displayText = String(decoding: displayBytes, as: UTF8.self)
+        self.scalars = scalars
+        self.extraPrefix = extraPrefix
         self.lineEnds = lineEnds
+        self.totalExtra = extraPrefix.last ?? 0
     }
 
     public static func == (lhs: SourceBuffer, rhs: SourceBuffer) -> Bool {
         lhs.bytes == rhs.bytes
     }
 
-    public var utf16Length: Int { boundaries.last!.utf16 }
+    public var utf16Length: Int { bytes.count - bomLength + totalExtra }
 
     public func lineNumber(atUTF16Offset offset: Int) -> Int {
         lowerBound(in: lineEnds, for: offset, by: \.offset) + 1
@@ -119,16 +207,16 @@ public struct SourceBuffer: Equatable, Sendable {
     public func byteRange(for range: NSRange) throws -> Range<Int> {
         guard range.location >= 0, range.location <= utf16Length,
               range.length >= 0, range.length <= utf16Length - range.location,
-              let start = boundary(at: range.location, by: \.utf16),
-              let end = boundary(at: range.location + range.length, by: \.utf16) else {
+              let start = boundary(atUTF16: range.location),
+              let end = boundary(atUTF16: range.location + range.length) else {
             throw SourceError.invalidRange
         }
         return start.byte..<end.byte
     }
 
     public func textRange(for range: Range<Int>) throws -> NSRange {
-        guard let start = boundary(at: range.lowerBound, by: \.byte),
-              let end = boundary(at: range.upperBound, by: \.byte) else {
+        guard let start = boundary(atByte: range.lowerBound),
+              let end = boundary(atByte: range.upperBound) else {
             throw SourceError.invalidRange
         }
         return NSRange(location: start.utf16, length: end.utf16 - start.utf16)
@@ -143,6 +231,20 @@ public struct SourceBuffer: Equatable, Sendable {
             expected: bytes.subdata(in: span),
             replacement: Self.normalizedInsertion(replacement, convention: convention)
         )
+    }
+
+    /// The display range of every changed edit, or nil when any changed edit
+    /// has no display coordinate. An inverse edit may insert between an
+    /// original CR and LF, which `isEditBoundary` allows but which has no
+    /// display position; the caller must then fall back to a whole-string
+    /// synchronization rather than patch only the mappable edits.
+    public func displayRanges(for edits: [SourceEdit]) -> [NSRange]? {
+        var ranges: [NSRange] = []
+        for edit in edits where edit.expected != edit.replacement {
+            guard let range = try? textRange(for: edit.range) else { return nil }
+            ranges.append(range)
+        }
+        return ranges
     }
 
     // Sort and verify every original slice before mutating a copy of the bytes.
@@ -199,17 +301,57 @@ public struct SourceBuffer: Equatable, Sendable {
     }
 
     private func isEditBoundary(_ offset: Int) -> Bool {
-        if offset == 0 || boundary(at: offset, by: \.byte) != nil { return true }
+        if offset == 0 || boundary(atByte: offset) != nil { return true }
         // An edit can join two original separators into a CRLF pair. Its
         // inverse can then insert bytes between CR and LF, outside display coordinates.
         return offset > 0 && offset < bytes.count &&
             bytes[offset - 1] == 0x0D && bytes[offset] == 0x0A
     }
 
-    private func boundary(at offset: Int, by key: KeyPath<Boundary, Int>) -> Boundary? {
-        let index = lowerBound(in: boundaries, for: offset, by: key)
-        guard index < boundaries.count, boundaries[index][keyPath: key] == offset else { return nil }
-        return boundaries[index]
+    /// The scalar boundary at a byte offset. ASCII offsets are computed
+    /// directly; an offset inside a multi-byte scalar is not a boundary.
+    private func boundary(atByte offset: Int) -> (byte: Int, utf16: Int)? {
+        guard offset >= bomLength, offset <= bytes.count, !isInsideScalar(offset) else { return nil }
+        let index = scalarsEnding(atOrBefore: offset)
+        return (offset, offset - bomLength + extraPrefix[index])
+    }
+
+    /// The scalar boundary at a UTF-16 offset. An offset inside the surrogate
+    /// pair of a four-byte scalar is not a boundary.
+    private func boundary(atUTF16 offset: Int) -> (byte: Int, utf16: Int)? {
+        guard offset >= 0, offset <= utf16Length, !isInsideScalarUTF16(offset) else { return nil }
+        let index = scalarsEndingAtOrBeforeUTF16(offset)
+        return (offset - extraPrefix[index] + bomLength, offset)
+    }
+
+    private func scalarsEnding(atOrBefore offset: Int) -> Int {
+        var low = 0
+        var high = scalars.count
+        while low < high {
+            let middle = low + (high - low) / 2
+            if scalars[middle].end <= offset { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+
+    private func scalarsEndingAtOrBeforeUTF16(_ offset: Int) -> Int {
+        var low = 0
+        var high = scalars.count
+        while low < high {
+            let middle = low + (high - low) / 2
+            if scalars[middle].utf16End <= offset { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+
+    private func isInsideScalar(_ offset: Int) -> Bool {
+        let index = scalarsEnding(atOrBefore: offset)
+        return index < scalars.count && scalars[index].start < offset && offset < scalars[index].end
+    }
+
+    private func isInsideScalarUTF16(_ offset: Int) -> Bool {
+        let index = scalarsEndingAtOrBeforeUTF16(offset)
+        return index < scalars.count && scalars[index].utf16Start < offset && offset < scalars[index].utf16End
     }
 
     private func lowerBound<Element>(in values: [Element], for offset: Int, by key: KeyPath<Element, Int>) -> Int {
@@ -224,36 +366,6 @@ public struct SourceBuffer: Equatable, Sendable {
             }
         }
         return low
-    }
-
-    private static func scalarLength(_ bytes: [UInt8], at index: Int) throws -> Int {
-        let first = bytes[index]
-        let length: Int
-        switch first {
-        case 0x00...0x7F: return 1
-        case 0xC2...0xDF: length = 2
-        case 0xE0...0xEF: length = 3
-        case 0xF0...0xF4: length = 4
-        default: throw SourceError.invalidUTF8(byte: index)
-        }
-        guard length <= bytes.count - index else { throw SourceError.invalidUTF8(byte: index) }
-
-        let second = bytes[index + 1]
-        let secondRange: ClosedRange<UInt8>
-        switch first {
-        case 0xE0: secondRange = 0xA0...0xBF
-        case 0xED: secondRange = 0x80...0x9F
-        case 0xF0: secondRange = 0x90...0xBF
-        case 0xF4: secondRange = 0x80...0x8F
-        default: secondRange = 0x80...0xBF
-        }
-        guard secondRange.contains(second) else { throw SourceError.invalidUTF8(byte: index) }
-        for continuation in (index + 2)..<(index + length) {
-            guard (0x80...0xBF).contains(bytes[continuation]) else {
-                throw SourceError.invalidUTF8(byte: index)
-            }
-        }
-        return length
     }
 
     private static func separator(_ raw: [UInt8], at index: Int, length: Int) -> (width: Int, convention: Newline)? {
