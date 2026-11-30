@@ -583,6 +583,45 @@ final class ScadrettoUITests: XCTestCase {
         waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 60)
     }
 
+    /// Typing at the end of a 20,000-line file: the main-thread cost of each keystroke and of
+    /// repainting its syntax colors.
+    @MainActor
+    func testBenchmarkTypingInALargeSource() throws {
+        let log = try benchmarkLog("typing-large")
+        let app = launch(arguments: ["-ScadrettoTimingLog", log.path])
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        let url = directory.appending(path: "Benchmark Large.scad")
+        try Data(Self.largeSource(lines: 20_000).utf8).write(to: url)
+
+        let editor = open(url, in: app)
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 120)
+        editor.click()
+        editor.typeKey(.downArrow, modifierFlags: .command)
+        editor.typeText("// ")
+        for index in 0..<40 {
+            editor.typeText(String(index % 10))
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 120)
+    }
+
+    /// OpenSCAD source of `lines` lines with the token mix of handwritten files: assignments,
+    /// arithmetic, comments, keywords, calls and strings, without console output.
+    private static func largeSource(lines: Int) -> String {
+        // Each line reads only names defined above it, so the source evaluates without warnings.
+        var text = "// Generated benchmark source.\nw_0 = 1;\n"
+        for line in 1..<lines {
+            switch line % 4 {
+            case 0: text += "w_\(line) = \(line).5 * 2 + w_\(line - 4) / 3; // width \(line)\n"
+            case 1: text += "s_\(line) = w_\(line - 1) > 0 ? str(\"w\", \(line)) : undef;\n"
+            case 2: text += "function f_\(line)(x = \(line)) = [for (i = [0 : 2]) x + i * 0.25];\n"
+            default: text += "module m_\(line)(d = 4) { translate([\(line), 0, 0]) cylinder(d = d, h = 2); }\n"
+            }
+        }
+        return text + "cube(1);\n"
+    }
+
     @MainActor
     func testRelativeBinaryImportFollowsItsFile() throws {
         let app = launch()

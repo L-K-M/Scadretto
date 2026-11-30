@@ -25,6 +25,11 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var mirroring = false
     private var ruler: LineRuler?
     private var didResetInitialScroll = false
+    /// Syntax colors of one revision, as text runs, and the characters already painted with
+    /// them. Painting runs only where the editor shows text keeps each keystroke's main-thread
+    /// work to a screenful in any size of file; lines scrolled into view are painted then.
+    private var syntaxPaint: (revision: UInt64, runs: [SyntaxRun], painted: IndexSet)?
+    private var paintObservers: [any NSObjectProtocol] = []
     private struct SourceRelationship {
         let scene: UUID
         let token: NSRange
@@ -115,6 +120,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         ])
         window.initialFirstResponder = editor
         window.acceptsMouseMovedEvents = true
+        observeScrollingForSyntax()
         previewWorkspace.viewport?.onOverlayGeometryChange = { [weak self] in self?.updateConstellation() }
     }
 
@@ -661,9 +667,16 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         parseTask = Task { [weak self] in
             do {
                 let syntax = try await parser.parse(snapshot)
+                // A newer edit makes this revision's conversion wasted work, so skip it.
+                guard !Task.isCancelled, self?.snapshot?.revision == syntax.revision else { return }
+                let buffer = snapshot.buffer
+                let paint = await Task.detached(priority: .userInitiated) { syntax.paintRuns(in: buffer) }.value
                 guard let self, !Task.isCancelled, self.snapshot?.revision == syntax.revision else { return }
                 currentSyntax = syntax
-                paint(syntax, with: snapshot.buffer)
+                syntaxPaint = (syntax.revision, paint.runs, IndexSet())
+                paintVisibleSyntax()
+                status.stringValue = paint.errors == 0 ? "UTF-8"
+                    : "\(paint.errors) syntax \(paint.errors == 1 ? "error" : "errors")"
                 onSyntaxReady?()
             } catch {
                 guard !Task.isCancelled, self?.snapshot?.revision == snapshot.revision else { return }
@@ -672,40 +685,76 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
     }
 
-    private func paint(_ syntax: SyntaxSnapshot, with buffer: SourceBuffer) {
-        guard !editor.hasMarkedText(), let layout = editor.layoutManager else { return }
-        let totalRange = NSRange(location: 0, length: buffer.utf16Length)
-        layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: totalRange)
-        layout.removeTemporaryAttribute(.underlineStyle, forCharacterRange: totalRange)
-        layout.removeTemporaryAttribute(.underlineColor, forCharacterRange: totalRange)
-
-        var errors = 0
-        for entry in syntax.ranges {
-            if entry.kind == .error { errors += 1 }
-            guard let range = try? buffer.textRange(for: entry.range), range.length > 0 else { continue }
-            switch entry.kind {
-            case .comment:
-                layout.addTemporaryAttribute(.foregroundColor, value: NSColor.secondaryLabelColor,
-                                             forCharacterRange: range)
-            case .string:
-                layout.addTemporaryAttribute(.foregroundColor, value: NSColor.systemBrown,
-                                             forCharacterRange: range)
-            case .number:
-                layout.addTemporaryAttribute(.foregroundColor, value: NSColor.systemBlue,
-                                             forCharacterRange: range)
-            case .keyword:
-                layout.addTemporaryAttribute(.foregroundColor, value: NSColor.systemPurple,
-                                             forCharacterRange: range)
-            case .error:
-                layout.addTemporaryAttributes([
-                    .underlineStyle: NSUnderlineStyle.single.rawValue,
-                    .underlineColor: NSColor.systemRed,
-                ], forCharacterRange: range)
-            case .identifier:
-                break
+    /// Paints the current revision's syntax colors over the shown lines and a screenful above and
+    /// below them, leaving lines painted for this revision alone.
+    private func paintVisibleSyntax() {
+        guard var paint = syntaxPaint, paint.revision == snapshot?.revision, !editor.hasMarkedText(),
+              let layout = editor.layoutManager, let container = editor.textContainer,
+              let length = editor.textStorage?.length else { return }
+        let began = CACurrentMediaTime()
+        let visible = editor.visibleRect
+        let origin = editor.textContainerOrigin
+        let area = CGRect(x: 0, y: visible.minY - origin.y - visible.height, width: container.size.width,
+                          height: visible.height * 3)
+        let glyphs = layout.glyphRange(forBoundingRect: area, in: container)
+        let characters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let wanted = NSIntersectionRange(characters, NSRange(location: 0, length: length))
+        guard let span = Range(wanted) else { return }
+        let missing = IndexSet(integersIn: span).subtracting(paint.painted)
+        guard !missing.isEmpty else { return }
+        var painted = 0
+        for gap in missing.rangeView {
+            let range = NSRange(location: gap.lowerBound, length: gap.count)
+            layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
+            layout.removeTemporaryAttribute(.underlineStyle, forCharacterRange: range)
+            layout.removeTemporaryAttribute(.underlineColor, forCharacterRange: range)
+            for run in SyntaxRun.runs(paint.runs, clippedTo: range) {
+                painted += 1
+                if run.kind == .error {
+                    layout.addTemporaryAttributes([
+                        .underlineStyle: NSUnderlineStyle.single.rawValue,
+                        .underlineColor: NSColor.systemRed,
+                    ], forCharacterRange: run.range)
+                } else if let color = Self.syntaxColor(for: run.kind) {
+                    layout.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: run.range)
+                }
             }
         }
-        status.stringValue = errors == 0 ? "UTF-8" : "\(errors) syntax \(errors == 1 ? "error" : "errors")"
+        paint.painted.formUnion(missing)
+        syntaxPaint = paint
+        TimingLog.record("syntaxPaint", ["ms": (CACurrentMediaTime() - began) * 1_000, "runs": painted,
+                                         "revision": paint.revision])
+    }
+
+    private static func syntaxColor(for kind: SyntaxKind) -> NSColor? {
+        switch kind {
+        case .comment: .secondaryLabelColor
+        case .string: .systemBrown
+        case .number: .systemBlue
+        case .keyword: .systemPurple
+        case .identifier, .error: nil
+        }
+    }
+
+    /// Lines scrolled or resized into view are painted when they appear.
+    private func observeScrollingForSyntax() {
+        let clip = scroll.contentView
+        clip.postsBoundsChangedNotifications = true
+        clip.postsFrameChangedNotifications = true
+        for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
+            paintObservers.append(NotificationCenter.default.addObserver(forName: name, object: clip, queue: .main) {
+                [weak self] _ in MainActor.assumeIsolated { self?.paintVisibleSyntax() }
+            })
+        }
+        paintObservers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.paintObservers.forEach(NotificationCenter.default.removeObserver)
+                self.paintObservers.removeAll()
+            }
+        })
     }
 }
 
