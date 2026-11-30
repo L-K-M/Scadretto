@@ -1,438 +1,338 @@
-# Scadretto design review and improvement backlog
-
-Written 2026-11-30 against `origin/main` at `8c3ea92` in the `unusual-puma`
-worktree, on macOS 27.2 / Xcode 27.2 / Swift 6.4.2, Apple silicon.
-
-This document is the raw review from Step 1. It is deliberately complete: the
-consolidated, deduplicated version lives in `ANALYSIS.md` after implementation.
-
-## Method and scope
-
-Read the full application and package sources (about 19.5k lines of Swift plus
-the worker protocol and patches), the implementation plan, the verification
-guide, the decision records and the benchmark report. Built the Debug app with
-`Scripts/build.sh --debug` (passed) and ran
-`swift test --package-path Packages/ScadrettoKit` (passed). Did not run the
-native UI test plan or the distribution gate in this pass; those are called out
-as unverified where relevant.
-
-The review is grouped by impact. Every finding names the file and line that
-carries the evidence. Severity is about user-visible impact, not code churn.
-
-## What is already strong
-
-- The source-edit core is unusually careful: raw-byte preservation, BOM and
-  line-ending handling, checked transactions, stale-revision rejection, and
-  inverse edits for undo (`ScadrettoCore/SourceBuffer.swift`,
-  `ExplicitSourceEdit.swift`, `ScalarLiteral.swift`).
-- The worker protocol is versioned, identity-bound, and defensively decoded
-  with byte caps, `O_NOFOLLOW`, matrix and bounds validation
-  (`EngineResultDecoder.swift`). This is stronger than most native apps.
-- The visual-edit planner is honest about what it cannot verify: `dragBlocker`,
-  `impactComplete`, `opaqueFrame`, iteration zero, and shared paths all degrade
-  to numeric entry with an explanation instead of a wrong drag.
-- The constellation, caliper and comparison cut are distinctive, well-instrumented
-  instruments, and the comparison cut is a real section view rather than a gimmick.
-- Performance work was measured, not guessed: the M4 benchmark report shows the
-  plate at p95 244 ms commit-to-frame and 16.7 ms orbit frames on an M4 Max.
-
-## A. Correctness and robustness
-
-### A1. The inspector can re-enable its property popup while editing is disabled
-- Evidence: `App/PreviewSidebar.swift:406` sets `choices.isEnabled = true`
-  unconditionally in `DiameterInspector.show`, while the field is gated by
-  `inspection.writable` at line 419. `disableEditing()` (line ~430) is therefore
-  undone on the next `show` even when the scene is stale or the document is
-  composing.
-- Impact: a user can open the property popup and switch the targeted property
-  while the inspector is supposed to be read-only; the field then shows a value
-  that may not correspond to the chosen property until the next refresh.
-- Fix: set `choices.isEnabled = inspection.writable` (or add an explicit
-  `enabled` field to `DiameterInspection`). Low risk.
-
-### A2. Invalid UTF-8 in the disk-version viewer is silently replaced
-- Evidence: `App/ScadrettoDocument.swift:1310` falls back to
-  `String(decoding: bytes, as: UTF8.self)`, which inserts U+FFFD, after the rest
-  of the app refuses invalid UTF-8 and reports the first bad byte.
-- Impact: the "Compare" disk viewer can show text that was never in the file,
-  which is misleading exactly when the user is deciding whether to overwrite it.
-- Fix: show the same first-invalid-byte message the open path uses, or display
-  the bytes as hex. Low risk.
-
-### A3. The console link table is rebuilt without a generation guard
-- Evidence: `App/PreviewSidebar.swift` `show(result:)` replaces `messages` and
-  calls `rebuildConsole`; `textView(_:clickedOnLink:)` indexes `messages` by the
-  link's `NSNumber`. If a click is delivered after a newer result has replaced
-  `messages`, the index can address a different row or fall outside the array.
-- Impact: a stale click can reveal the wrong source span. The guard
-  `messages.indices.contains(number.intValue)` prevents a crash, so this is a
-  correctness nit rather than a crash.
-- Fix: store the file/span in the link's `NSNumber` userInfo or use a click
-  typedef that captures the row identity, and re-validate against the current
-  result. Low risk.
-
-### A4. `line(of:)` scans the whole prefix on every inspector refresh
-- Evidence: `App/ScadrettoDocument.swift:851` counts newlines in
-  `bytes.prefix(offset)` each time the inspector shows a binding.
-- Impact: selecting features in a large file does O(file) work on the main
-  thread per refresh. Small next to the parse, but unnecessary.
-- Fix: ask `SourceBuffer` for a line index (it already stores `lineEnds`), or
-  cache the line number with the plan. Low risk.
-
-### A5. `showProperty` can leave a disabled-looking field enabled
-- Evidence: `App/ScadrettoDocument.swift` `showProperty` returns early with
-  `inspection.detail = "Waiting for this preview to appear."` before setting
-  `inspection.writable`, so the struct default `false` applies. The
-  `propertiesOmitted` branch sets `inspection.value` but not `writable`.
-- Impact: currently benign because both paths leave the field disabled, but the
-  invariant is implicit. A future branch that sets `value` without `writable`
-  will show an editable field with no `activeEdit`, and `submitProperty` will
-  silently do nothing.
-- Fix: set `inspection.writable` explicitly on every branch, or make the
-  inspector derive editability from `inspection.value != nil && activeEdit != nil`.
-  Low risk.
-
-### A6. Error scenes still populate the instance outline
-- Evidence: `App/PreviewWorkspace.swift:181` calls `sidebar.show(result:...)`
-  for every outcome, including `.modelError` and `.unsupportedDimension`, then
-  sets `self.result = nil` and disables editing. The outline is enabled again by
-  `PreviewSidebar.show` (`setCurrent(true)`).
-- Impact: after a model error the outline shows instances from a scene that the
-  document no longer accepts; selecting one does nothing because
-  `refreshInspector` bails on `workspace.result == nil`. The UI appears interactive
-  but is inert.
-- Fix: for error outcomes, clear the outline or mark it as a pre-error snapshot
-  and disable selection. Low risk.
-
-### A7. `WorkerProcess` has a narrow stop-request window
-- Evidence: `Packages/.../WorkerProcess.swift` `run` checks `stopReason` at the
-  top, then sets `live = true` after `process.run()`. `requestStop` returns
-  early when `live` is false, so a stop requested in that window is recorded but
-  not acted on until the process exits naturally.
-- Impact: a cancellation issued immediately at worker start can be ignored for
-  the length of the evaluation. Hard to hit in the app because `requestStop` is
-  only called on an active worker, but it is a real race in the type.
-- Fix: after `live = true`, re-check `stopReason` and call `requestStop` again.
-  Low risk.
-
-### A8. `DependencyWatch.isCurrent()` refreshes watches on every poll
-- Evidence: `Packages/.../DependencyWatch.swift` `isCurrent()` calls
-  `refreshWatches()`, which stats every path and can start new `dispatch` sources.
-  `DocumentPreview.dependencyChanged` calls it after an 80 ms debounce, and
-  `begin` calls it once per accepted result.
-- Impact: correct but heavier than needed; a large include tree causes repeated
-  `stat` and source setup. Not a correctness bug.
-- Fix: separate "refresh directory watches" from "verify content"; only refresh
-  on a directory notification. Medium value.
-
-## B. Performance and responsiveness
-
-### B1. Ghost meshes are merged on the main thread
-- Evidence: `App/PreviewWorkspace.swift:296` `updateGhost` calls
-  `geometry?.ghost(for:)`; `DocumentPreview.swift` `PreviewGeometry.ghost` calls
-  `ViewportGhost.init`, which copies up to `defaultLimit = 600_000` positions and
-  indices. `showGhost` is called from `ScadrettoDocument.showProperty` and from
-  `PreviewWorkspace.update` on the main actor.
-- Impact: selecting a feature shared by many detailed cutters (the documented
-  stress case is 100 cutters at `$fn = 64`) can copy tens of megabytes on the main
-  thread, producing a visible stall exactly when the user clicks the model.
-- Fix: build the ghost mesh off the main actor (the geometry is immutable and
-  `Sendable`), or cache ghosts by affected-instance set and triangle budget.
-  Medium risk; the fixture and benchmark exist to verify.
-
-### B2. The handle overlay is re-uploaded every frame
-- Evidence: `Packages/.../ViewportView.swift:1131` converts the `[ViewportVertex]`
-  overlay to a new `MTLBuffer` inside `draw`, every frame, whenever a handle or
-  guides are visible. `guideLimit = 256` in `ScadrettoDocument` and each diameter
-  guide emits two 32-segment rings plus four lines, so a 256-instance shared
-  diameter produces roughly 35k vertices (about 840 KB) allocated per frame.
-- Impact: dragging a shared diameter across many instances can stutter even
-  though the mesh itself is static. The M4 benchmark used the five-bore plate, so
-  this path was not measured.
-- Fix: cache the overlay buffer per (handle id, guide set, drag value bucket) or
-  build the ring/guide geometry once and only update the dynamic tip. Medium risk.
-
-### B3. Every commit re-compares the whole document text
-- Evidence: `App/SourceWindowController.swift:223` calls
-  `editor.string.utf16.elementsEqual(snapshot.buffer.displayText.utf16)` and then
-  `TextDelta.between`, both O(n) in UTF-16 code units, on every committed
-  keystroke. `paint` (line 555) then walks every syntax range and removes or adds
-  temporary attributes over the whole character range.
-- Impact: for small files this is negligible (the M4 typing benchmark measured
-  p95 0.7 ms on the plate). For a multi-megabyte handwritten file it is a
-  per-keystroke O(n) scan and attribute pass on the main thread, which is the
-  classic source of typing stutter.
-- Fix: compare revisions and skip the text update when the revision is unchanged;
-  make `TextDelta.between` early-out on the common case; consider incremental
-  temporary-attribute updates. Higher risk, needs a large-file benchmark.
-
-### B4. Syntax parsing is whole-document on every commit
-- Evidence: `App/SourceWindowController.swift` `scheduleSyntax` cancels and
-  re-parses the entire buffer with Tree-sitter on every commit. The parser is
-  reused, but `ts_parser_parse_string` is called with the full string and no
-  old tree.
-- Impact: off the main thread, so typing is not blocked, but CPU and energy use
-  grow with file size, and the syntax snapshot that the planner depends on may
-  lag on a large file.
-- Fix: use Tree-sitter's incremental parse with an edited old tree, or debounce
-  parsing during fast typing. Medium risk; the planner's correctness depends on
-  the snapshot revision, so any change must preserve the stale-rejection rule.
-
-### B5. The status line is computed from the whole prefix per refresh
-- Evidence: see A4.
-- Impact: minor.
-
-## C. Editor and macOS integration
-
-### C1. No toolbar
-- Evidence: `App/ScadrettoApp.swift:75` builds only a menu; `SourceWindowController`
-  creates a plain `NSWindow` with no `NSToolbar`.
-- Impact: a high-value macOS document app normally exposes Save, New, Open, the
-  preview state, and the view toggles in a toolbar. Their absence makes the window
-  feel like a sample and costs a trip to the menu for the most common commands.
-- Fix: add an `NSToolbar` with New/Open/Save, a flexible space, the preview status,
-  and the Show Edges/Axes/Orthographic/Grid toggles. Validate items through the
-  responder chain. Medium risk (toolbar + NSDocument + multiple windows).
-
-### C2. No line wrapping, go-to-line, or font size control
-- Evidence: `App/SourceWindowController.swift` `configureEditor` fixes a
-  monospaced 14 pt font and horizontal scrolling; the View menu
-  (`App/ScadrettoApp.swift:126`) has no editor display commands.
-- Impact: long `.scad` lines force horizontal scrolling; navigating a large file
-  is menu-and-mouse only; users cannot match the editor to their display or
-  preference.
-- Fix: add View → Wrap Lines, Edit → Go to Line (⌘L), and a Settings editor
-  font-size row. Low to medium risk.
-
-### C3. No Reveal in Finder or Copy Path
-- Evidence: the File menu (`App/ScadrettoApp.swift:86`) has New, Open, New Window,
-  Close, Save, Save As, Revert.
-- Impact: a document editor should let the user find the file it is editing.
-- Fix: add File → Reveal in Finder and File → Copy Path, enabled only when
-  `fileURL != nil`. Trivial.
-
-### C4. No line-level editing commands
-- Evidence: the Edit menu has Undo/Redo, Cut/Copy/Paste, Select All, Find. There
-  is no Duplicate Line, Delete Line, Move Line Up/Down, or Indent/Unindent.
-- Impact: common editor operations are missing; users must select and edit
-  manually.
-- Fix: add the standard line commands to the `NSTextView` delegate path. Medium
-  risk because `changeText` must keep one undo entry per command.
-
-### C5. No auto-indent or bracket closing
-- Evidence: `textView(shouldChangeTextInRanges:replacementStrings:)` forwards the
-  replacement to the document without adjusting indentation.
-- Impact: writing nested `for`/`if`/`module` blocks is slower and error-prone.
-- Fix: on a newline, copy the previous line's indentation; optionally close
-  `{}`, `[]`, `()`. Medium risk; must not fight the verified-edit planner.
-
-### C6. No source symbol navigator
-- Evidence: the sidebar outline (`PreviewSidebar`) is built from executed
-  instances, not from source declarations. Tree-sitter already collects
-  `moduleNames` and calls (`SyntaxParser`).
-- Impact: in a long file the user cannot jump to a module or function
-  definition; the executed outline answers a different question.
-- Fix: add a source symbol navigator (modules, functions, assignments) using the
-  existing syntax snapshot. Medium value, medium risk.
-
-### C7. No multi-cursor, code folding, or minimap
-- Evidence: the editor is a plain `NSTextView` adapter.
-- Impact: expected in a modern editor, but each is a substantial project. Listed
-  as backlog, not as a near-term entry.
-
-### C8. No command palette
-- Evidence: commands are reachable only through menus and a few key equivalents.
-- Impact: keyboard-first users must memorize menus; a ⌘⇧P palette is now table
-  stakes for a "high-value" macOS app.
-- Fix: add a palette over `NSApp.mainMenu` actions. Medium risk.
-
-### C9. No welcome / open-window state
-- Evidence: `applicationOpenUntitledFile` creates an empty document; there is no
-  welcome window, recent-example shortcut, or template chooser.
-- Impact: first launch is a blank editor. The bundled example is one menu item
-  away.
-- Fix: a small welcome window or a New Document template picker. Medium value.
-
-### C10. No printing or PDF export of source
-- Evidence: no print action in the menu.
-- Impact: minor for a CAD tool, but source printout is occasionally useful.
-
-## D. Viewport visual quality
-
-### D1. The viewport does not follow the system appearance
-- Evidence: `ViewportView.swift:209` hard-codes a dark clear color
-  (0.15, 0.16, 0.19), `ViewportRenderer.draw` hard-codes the warm base color at
-  line 1058, and the overlay colors are hard-coded dark plates
-  (`ConstellationOverlay.swift:104-107`, `ComparisonCutOverlay.swift:29-31`,
-  `CaliperOverlay.swift`). The editor and sidebar use system colors, so in Light
-  Mode the window is split between a light chrome and a dark viewport.
-- Impact: the app looks unfinished in Light Mode and ignores the user's
-  appearance setting.
-- Fix: add an appearance setting (Automatic / Dark / Light) or observe
-  `NSApp.effectiveAppearance`; drive the clear color, base color, grid and
-  overlay plates from it. Medium risk, high visual payoff.
-
-### D2. No ground plane or grid
-- Evidence: the renderer draws the mesh, optional axes, ghost and handle overlays;
-  there is no grid (`ViewportRenderer.draw`).
-- Impact: orientation and scale are hard to judge, especially in orthographic and
-  top views. A subtle grid is the single cheapest visual upgrade for a CAD
-  viewport.
-- Fix: add a `showsGrid` toggle and a grid vertex buffer on the ground plane,
-  sized to the scene bounds and drawn with the line pipeline. Low to medium risk.
-
-### D3. No framing or focus for the selected instance
-- Evidence: View → Frame Model frames the whole scene; there is no per-instance
-  frame command, even though `PreviewGeometry.extents` already computes world
-  bounds per instance.
-- Impact: after selecting a small feature in a large model the user must orbit and
-  zoom by hand.
-- Fix: add Model → Focus Selection, using the selected instance's extents. Low
-  risk, high daily value.
-
-### D4. The status line is thin
-- Evidence: `PreviewWorkspace` shows triangle count and a warning, and
-  `SourceWindowController` shows "UTF-8" or a syntax-error count. Bounds, part
-  count, evaluation time and camera mode are not shown.
-- Impact: the user must open the worker log or infer scale from the grid.
-- Fix: add a readable status readout (bounds, triangles, evaluation time, snap,
-  projection). Low risk.
-
-### D5. Shading is flat and single-light
-- Evidence: `ScadrettoShaders.metal` computes a hemisphere ambient plus one
-  diffuse term; there is no specular, no ambient occlusion, no shadow, and no
-  face-color support even though OpenSCAD `color()` is evaluated.
-- Impact: the model reads as a prototype renderer rather than a polished CAD
-  view. This is a deliberate first-release scope choice, but a specular term and
-  a second fill light are cheap.
-- Fix: add a Blinn-Phong specular term and a dim opposite fill; consider honoring
-  per-face color from the worker later. Medium risk.
-
-### D6. No model export
-- Evidence: the app can display geometry but has no Save Image, Export PNG, or
-  Export STL action; the worker protocol carries meshes but the app never writes
-  them out.
-- Impact: a user cannot take a picture of the model or hand it to another tool.
-- Fix: add Export Image (render the current scene to an offscreen texture) as a
-  first step; STL export would need a worker or a mesh writer. Medium risk.
-
-### D7. Overlays are hard-coded to one accent language
-- Evidence: brass/mint/ink are repeated as literals in three overlay files.
-- Impact: theming (D1) and future modes require touching every file. Consolidate
-  the palette into one type. Low risk, good hygiene.
-
-## E. Missing features (shovel-ready)
-
-### E1. Parameter overview panel
-The worker already traces named parameters and module arguments, and
-`PropertyChoice` can edit them. A panel listing every parameter and argument in
-the document, with its evaluated value and the number of affected instances,
-would turn the inspector from a one-property tool into a design-review tool.
-Acceptance: open the plate, see `hole_d`, `count`, and the bore arguments; edit
-one and watch the model and the outline update.
-
-### E2. Measurement tool
-The picker already returns a world-space hit point. A click-click measure mode
-that shows a caliper and the distance (and optionally the vector) between two
-surfaces would be genuinely useful and matches the existing instrument language.
-Acceptance: click two points on the plate, see a dimension line and a value;
-Escape cancels.
-
-### E3. Camera bookmarks
-`ViewportCamera` is a value type; saving and restoring a handful of poses is
-trivial. The 3D mouse already has a Menu button that returns to the opening view,
-which is a one-slot version of this.
-Acceptance: bookmark the current view, orbit away, restore from the menu.
-
-### E4. Binding trace view
-The engine's `chain` and `inputs` are already decoded. A read-only tree that shows
-how the selected value was produced (`d ← hole_d ← argument ← literal`) would
-make the "why can't I drag this?" cases legible instead of a one-line message.
-Acceptance: select a computed value and see every step with its source span.
-
-### E5. Hover dimension readout
-Hovering a surface could show its diameter or the local point in a tooltip, using
-the existing picker. This is a small delight that fits the caliper theme.
-
-### E6. Revision timeline
-The comparison cut scrubs one edit. A strip of recent revisions with a scrubber
-would generalize it. This is a larger project because the app keeps only one
-last-good result; it would need a small history of accepted results.
-
-### E7. Export image
-See D6.
-
-### E8. Focus selection
-See D3.
-
-### E9. Source symbol navigator
-See C6.
-
-### E10. Command palette
-See C8.
-
-## F. Delightful / novel ideas
-
-### F1. "Explain this value" panel
-Combine E4 with a plain-language sentence: "This bore is 8 mm because `hole_d` is
-8, set on line 12, and this instance is iteration 2 of the `for` loop." The data
-is already present; the delight is in the prose.
-
-### F2. Blueprint mode
-A viewport mode that draws the mesh as edges over a grid with a paper-like
-background and hides the ghost. Cheap once D2 and D1 exist, and it makes the app
-feel like a real drafting tool.
-
-### F3. Snap readout with haptics
-Drag snap already performs `NSHapticFeedbackManager.alignment`. A visible tick
-mark on the caliper at each snapped value would make the snap legible.
-
-### F4. Part count and bounding box in the status line
-See D4; the bounding box is the number every CAD user wants first.
-
-### F5. "What-if" scratch slider
-A temporary slider that previews a parameter without committing it, then commits
-on release. This conflicts with the verified-edit model unless the preview is
-clearly marked as uncommitted, so it is a follow-on, not a first step.
-
-### F6. Quick library insertion
-A palette of common OpenSCAD modules and snippets (`difference()`,
-`linear_extrude()`, `minkowski()`) that inserts at the cursor. Requires care
-with the byte-preservation and undo model.
-
-### F7. Sound design
-A subtle click on snap and a soft confirmation on commit, off by default. The
-app already uses haptics; audio is the natural companion.
-
-### F8. Welcome window with the example and recent files
-See C9.
-
-## G. Implementation plan
-
-Entries selected for implementation, each on its own branch with a PR:
-
-| ID | Entry | Branch | Risk | Verification |
-|---|---|---|---|---|
-| I1 | Editor display conveniences: wrap lines, go to line, font size | `feature/editor-display` | low | package tests + app build + manual UI |
-| I2 | Viewport grid + appearance follow-system | `feature/viewport-grid-appearance` | medium | package tests + app build + manual UI |
-| I3 | Reveal in Finder / Copy Path | `feature/reveal-in-finder` | trivial | app build + manual UI |
-| I4 | Focus selection | `feature/focus-selection` | low | package tests + app build + manual UI |
-| I5 | Inspector enable-state fix (A1) and disk-viewer UTF-8 fix (A2) | `fix/inspector-and-disk-utf8` | low | package tests + app build |
-
-Deferred to `ANALYSIS.md`: C1 (toolbar), C4-C6, C8-C10, D5-D6, E1-E4, E6, F1-F8,
-and the larger performance work B1-B4. The performance items are real but need
-benchmarks on a large fixture before touching the render hot path.
-
-## H. Risks and non-goals
-
-- The worker is pinned and patched; nothing in this review proposes changing the
-  engine. All entries are app-side.
-- The verified-edit contract is the product. Any editor convenience must route
-  through `changeText`/transactions so undo, byte preservation and stale rejection
-  keep working.
-- Light Mode and toolbar work must not regress the existing Dark Mode look, which
-  is distinctive and well received.
-- UI tests need a logged-in Mac and are not run in every PR. Manual checks are
-  recorded as manual, not as automated passes.
-- The GLM reviewer can take a long time or time out. PRs that receive no review
-  are reported as unreviewed, not as approved.
+# Scadretto design review
+
+Reviewed `origin/main` at `8c3ea92` (Merge pull request #136). The app is a
+native AppKit/Swift document editor for handwritten OpenSCAD with a Metal
+viewport and an out-of-process pinned worker. The implementation is unusually
+careful: byte-exact source preservation, checked edit transactions, a
+validated worker protocol, stale-scene handling, and a real accessibility
+pass. This document records what is weak, what is missing, and what is worth
+building next.
+
+## How this was reviewed
+
+- Read the plan (`plan/00`–`06`), the app (`App/`), the package
+  (`Packages/ScadrettoKit/Sources`), the worker protocol, and the tests.
+- Ran `swift test --package-path Packages/ScadrettoKit` on a clean checkout.
+- Ran the checked-in large-file benchmark and a phase-isolated copy of it:
+
+  ```
+  Tests/Benchmarks/TextKitBenchmark.swift   20,000-line, 388,896-byte file
+  TextKit 1 type  p50 42.7 ms  p95 56.8 ms
+  TextKit 2 type  p50 38.1 ms  p95 47.6 ms
+  ```
+
+  The plan's typing budget is p95 under 16 ms. Isolating the phases shows
+  `SourceBuffer.applying` (a full re-parse) at p50 54 ms / p95 90 ms,
+  `elementsEqual` at p50 7.8 ms, a full-string `TextDelta` at p50 11.2 ms,
+  and TextKit `replaceCharacters` at p50 3.3 ms. The app therefore spends
+  roughly 70–80 ms of main-thread time per keystroke in a 20k-line file.
+
+- Did not run the GUI. The machine is shared with other agents that are
+  running the app and UI tests, so launching another copy would steal focus
+  and corrupt their results. Visual findings below are from the code.
+
+## Bugs
+
+### B1. Replace All leaves the caret in the wrong place
+
+`App/ScadrettoDocument.swift:558-560` computes the post-edit selection from
+the first replacement only:
+
+```swift
+let insertedLength = replacements[0].normalizedEditorSeparators.utf16.count
+let selection = NSRange(location: first.location + insertedLength, length: 0)
+```
+
+`shouldChangeTextInRanges` can pass several disjoint ranges (Find and Replace
+→ Replace All). The caret then lands after the first match instead of after
+the last one, and the undo selection is equally wrong. Fix by computing the
+selection from the last edit's final replacement, accounting for the display
+normalization of every replacement before it.
+
+### B2. A keystroke with no affected ranges is swallowed silently
+
+`App/ScadrettoDocument.swift:544` returns early when `ranges` is empty, and
+`textView(_:shouldChangeTextInRanges:replacementStrings:)` has already told
+AppKit not to change the text. The editor therefore keeps its old contents
+with no message. The case is rare, but the failure is silent. Either apply a
+no-op and report, or forward the change to `super` when the document cannot
+handle it.
+
+### B3. `show(_:selecting:)` rebuilds the whole text on every keystroke
+
+`App/SourceWindowController.swift:223-227` compares the full editor string
+with the full display text and, on any difference, allocates two UTF-16 arrays
+for the whole document to find one changed range. This is correct but O(file)
+per keystroke (see the performance section). It is also fragile: any local
+editor state that is not in the document snapshot (for example an uncommitted
+composition in another window) becomes part of the diff. Passing the exact
+edits the document just applied removes both the cost and the fragility.
+
+### B4. Failed evaluations leave the sidebar in a half-current state
+
+`App/PreviewWorkspace.swift:210-224` calls `sidebar.show(result:...)`, which
+sets `current = true` and enables the outline, then the `.modelError` branch
+sets `result = nil` and disables only the inspector field. The console
+heading stays “Evaluation Console” rather than “Out of Date”, and the outline
+remains enabled with an empty tree. The plan says a failed outcome must not
+replace the scene and must label the old scene stale. The scene is dimmed, so
+this is cosmetic, but the state is inconsistent.
+
+### B5. Read-only properties still enable the numeric field
+
+`App/ScadrettoDocument.swift` (`showProperty`) sets `inspection.writable =
+!isComposing` regardless of `plan.dragBlocker` or the plan's read-only reason.
+The user can type a value and only then be told “The evaluator did not
+establish a writable binding.” The plan asks for the reason up front. Keep
+the field enabled when a numeric fallback is legal (for example pitch at
+iteration zero), and disable it with the reason when it is not.
+
+### B6. Save As to an existing destination reports “changed on disk”
+
+`DiskBaseline.allowsWrite` returns `disk == .missing` when there is no
+acknowledged baseline, so `writeSafely` throws `DocumentSaveError.changedOnDisk`
+for a plain existing destination. The message tells the user another application
+changed the file, which is wrong for a first-time Save As. Use a distinct
+“destination exists” error and let AppKit present the normal overwrite flow.
+
+### B7. The syntax status line duplicates the render status
+
+`App/SourceWindowController.swift:588` writes “UTF-8” or “N syntax errors”
+into the bottom status field, while `PreviewWorkspace` already owns the render
+status. The field is small, secondary-label colored, and easy to miss. It also
+does not distinguish “parsing off the main thread” from “no syntax errors”.
+A single status area with editor and scene state would be clearer.
+
+## Performance
+
+### P1. Source editing is O(file) per keystroke (important)
+
+Every commit calls `SourceDocument.apply`, which calls
+`SourceBuffer.applying`, which builds a brand-new `SourceBuffer` from the
+whole byte array. `SourceBuffer.init` validates UTF-8, appends one
+`Boundary` per scalar, and appends the display bytes one scalar at a time.
+Measured on a 388,896-byte, 20,000-line file: p50 54 ms, p95 90 ms. The
+display-byte append alone is ~39 ms and the boundary array ~10 ms.
+
+The fix is to make the rebuild single-pass and sparse:
+
+- Scan the bytes once, validating UTF-8, recording only non-ASCII scalar spans
+  and line endings, and appending the runs between separators to one display
+  buffer. Decode once at the end.
+- Replace the dense `boundaries: [Boundary]` array with the sparse non-ASCII
+  spans plus a prefix-sum of the UTF-16/byte delta. `boundary(at:)` then
+  computes ASCII positions arithmetically and rejects offsets inside a
+  multi-byte scalar. A 389 KB ASCII file needs two spans and no per-scalar
+  storage.
+
+A prototype of this design measures p50 11 ms / p95 12 ms on the same file,
+with identical `displayText`, `utf16Length`, and byte/UTF-16 boundary
+round-trips for ASCII, CRLF, CR, BOM, emoji, U+2028 and invalid UTF-8. The
+existing `ScadrettoCoreTests` cover those cases.
+
+### P2. The editor’s text update is O(file) per keystroke (important)
+
+`SourceWindowController.show` does a full `elementsEqual` and a full
+`TextDelta.between` (two UTF-16 array copies) on every commit. Measured
+p50 7.8 ms and 11.2 ms on the 389 KB file. The document already knows the
+exact `SourceEdit`s; passing them to `show` lets it patch `editor.string`
+directly. Combined with P1, a 20k-line keystroke should fall from ~76 ms to
+roughly 14–15 ms, inside the plan’s 16 ms budget.
+
+### P3. Syntax parsing re-parses the whole file every keystroke
+
+`SyntaxParser.parse` compares the new bytes to the last bytes and, when they
+differ, calls `ts_parser_parse_string` with no old tree. Tree-sitter supports
+incremental parsing with `ts_parser_parse` and an old tree; the parser actor
+already caches the last bytes. This is off the main thread, so it does not
+block typing, but it costs CPU and delays highlighting on large files. Keep
+the old tree and pass it back.
+
+### P4. `sha256` is recomputed from the whole file
+
+`SourceBuffer.sha256` hashes `bytes` on every call. It is called by
+`SourceSnapshot.span(for:)`, `PropertyBinding.authoringSpan`,
+`ScalarLiteral.init`, and `EngineRequest.make`. At 389 KB a hash is ~0.2 ms,
+so this is minor, but the digest is fixed for the buffer’s lifetime. Store it
+once at initialization (or cache it in a box) and reuse it.
+
+### P5. `SourceDocument.isEdited` compares the whole file
+
+`buffer.bytes != savedBytes` is a full `Data` comparison and
+`NSDocument.isDocumentEdited` is queried by AppKit frequently. Track a dirty
+flag in `SourceDocument` instead, or compare a stored digest.
+
+### P6. Inspector and outline rebuilds are linear in the model
+
+`PropertyChoice.choices` is O(depth × properties²) because `appendArguments`
+calls `choices.contains` for every argument. `PreviewSidebar.show` rebuilds
+every `Item` and reloads the outline on every accepted evaluation. Both are
+fine at the fixture scale and worth revisiting only if a large model makes the
+inspector visibly slow.
+
+### P7. BVH construction is off-main but unbounded in practice
+
+`PreviewGeometry.init` builds a `ViewportSurfaceIndex` over the final mesh
+and every operand mesh. The index rejects more than 1M triangles, so a large
+model falls back to coarse picking, but a 999k-triangle mesh still pays a
+multi-hundred-millisecond build before the preview is accepted. The plan
+budgets decode/BVH preparation; the measured plate cost is under 1 ms. Watch
+this when larger fixtures are added.
+
+## Missing features
+
+### F1. No geometry export
+
+The app evaluates real geometry but can only show it. A CAD editor needs
+File → Export STL/OBJ/3MF. The worker already has the final mesh in
+`mesh.bin`; the protocol would need an export request or a second output file,
+and the app would need a save panel and a license/attribution path for the
+exported artifact. This is the largest obvious gap.
+
+### F2. No welcome state
+
+With no document open the app shows an empty menu bar. A welcome window with
+the mounting-plate example, recent documents, and the basic shortcuts would
+make the app feel finished and would give new users a place to start.
+
+### F3. No model statistics
+
+The status line reports a triangle count, but there is no volume, surface
+area, bounding-box dimensions, or operand count. The bounds are already in
+`SceneSnapshot`; volume and area are cheap closed-mesh sums over the final
+triangle list. A small popover would help users sanity-check a part.
+
+### F4. No persistent measure or dimension readout
+
+The caliper appears only during a handle drag. A click-to-measure tool (pick
+two surfaces, show the distance and the delta) would be genuinely useful and
+would reuse the existing picker. A prototype branch exists, so coordinate
+before building.
+
+### F5. No editor presentation controls
+
+No font-size choice, no line-number toggle, no word-wrap toggle, no minimap.
+The editor is a plain `NSTextView` at a fixed 14 pt. These are small, native
+preferences that users expect in a code editor.
+
+### F6. No command palette
+
+The app has many menu commands (standard views, projection, snap, constellation,
+comparison, diagnostics, reveal). A ⌘⇧P palette over the main menu would make
+them discoverable and would be a genuinely macOS-native touch.
+
+### F7. No source diff view
+
+The external-change “Compare” opens a separate read-only text window. A
+side-by-side or unified diff with change highlighting would be much easier to
+review, and the same view could show what a graphical edit will change before
+it is committed.
+
+### F8. No scene bookmarks
+
+Camera, selection and revision are ephemeral. Named bookmarks would let a
+user return to a feature after a long editing session.
+
+### F9. No appearance or material preferences
+
+The viewport clear color is hard-coded dark, the mesh is a fixed warm tan, and
+the light direction is fixed. A light/dark canvas preference, a neutral CAD
+gray material, and a subtle environment would make the app feel more
+high-value and would respect increased-contrast settings.
+
+### F10. Document-editing extensions from the plan are still open
+
+Rotate and scale handles, per-occurrence editing, dependency-file editing in
+place, imported-mesh topology editing, arbitrary face push/pull, and the 2D
+sketcher are all listed as later work in `plan/05-Milestones.md`. They are
+not missing by accident; they are the natural next milestones.
+
+## Visual and interface issues
+
+- The window is a three-pane split with a one-line status field. There is no
+  toolbar, no window-tab support, and no restored pane widths. It works, but it
+  does not look like a polished Mac app yet.
+- The inspector stacks small labels and a popup that mixes “Diameter”,
+  “Translate X”, “Move X here”, and “Argument d of mounting_hole”. The order is
+  deterministic but not grouped by scope; a sectioned inspector would be
+  easier to scan.
+- The console is an 11 pt monospaced text view at the bottom of the sidebar.
+  Links are only indicated by the presence of a file span; there is no
+  severity glyph, no timestamp, and no copy button.
+- The mesh material and light are fixed. The shader already derives a hemisphere
+  ambient from the world Z axis, so a second fill light and a subtle specular
+  would add depth without a new pipeline.
+- The constellation, caliper and comparison overlays use a brass/mint palette
+  that is distinctive but not documented anywhere in the window. A short legend
+  in the Help menu or a first-run hint would help.
+- The viewport is always dark, even in Light appearance. That is a legitimate
+  CAD choice, but it should be a choice.
+- The “Compare” button lives in the status row and only appears when a
+  comparison exists. A user who does not know the Space shortcut will not
+  discover it.
+- The window minimum size is 780×390, which is small for a three-pane CAD
+  window; the inspector and console become cramped quickly.
+
+## Novel, cool, or quirky ideas
+
+1. **Parameter scrubbing.** Hover a numeric literal in the source, press a
+   shortcut, and scroll or use a slider to change it. The constellation shows
+   every affected instance live, and releasing commits one verified patch.
+2. **Dimension labels.** After a commit, leave a small labeled dimension on the
+   model (diameter, length, pitch) that can be toggled and clicked to reselect
+   the property.
+3. **Explain this value.** A popover that draws the binding chain
+   (`d ← hole_d ← 4`) and lists every consumer with its source line, computed
+   from the existing trace.
+4. **Ghost history.** A timeline of recent revisions; scrubbing shows the mesh
+   and source as they were, without touching the undo stack.
+5. **Snippets.** A palette of verified OpenSCAD idioms (counterbore, grid of
+   holes, filleted box) that insert a statement and immediately expose its
+   parameters.
+6. **Command palette.** ⌘⇧P over every menu item, plus “reveal source”, “jump
+   to diagnostic”, and “select instance”.
+7. **Measure between two picks.** Click two surfaces and show the distance,
+   the per-axis delta, and the closest points. Reuses `ViewportPicker`.
+8. **Export a viewport snapshot.** A PNG of the current view for a README or a
+   bug report.
+9. **Scene bookmarks.** Save camera, selection, and revision under a name.
+10. **A “scratch” pane.** A small REPL that evaluates an expression against the
+    current document and prints the value, for trying formulas before writing
+    them into the source.
+11. **Auto-naming.** When a call has anonymous numeric arguments, suggest a
+    name from the formal and offer to introduce a named assignment.
+12. **Haptic and sound feedback.** Snap already pulses; a soft click on commit
+    would confirm a write without looking at the screen.
+
+## Shovel-ready implementation candidates
+
+Ordered by value and confidence. Each is independent and can be its own branch
+and PR.
+
+1. **P1 + P2: large-file typing performance.** Single-pass sparse
+   `SourceBuffer`, plus exact-edit text updates in `SourceWindowController`.
+   High value, contained, and covered by existing tests. This is the strongest
+   candidate.
+2. **B1: Replace All caret.** A few lines and a UI test. Low risk.
+3. **F3: model statistics popover.** Uses existing bounds and triangle data;
+   volume and area are simple sums. Low risk, visible value.
+4. **F2: welcome window.** Medium effort, big polish win, but touches AppKit
+   lifecycle and window restoration.
+5. **F9: appearance/material preferences.** Small shader and preference work;
+   makes the app feel more premium.
+6. **F6: command palette.** Medium effort, no document-model risk.
+7. **P3: incremental syntax parsing.** Medium risk because the parser is an
+   actor with a cached tree; needs a correctness pass on stale responses.
+8. **F1: geometry export.** High value but requires a worker protocol change
+   and packaging attention; not a small PR.
+
+## Validation gaps to remember
+
+- The GUI was not run during this review. Any visual or interaction claim
+  should be confirmed on a real Mac before it is treated as verified.
+- The large-file benchmark is a CPU benchmark, not the full app path; the
+  end-to-end keystroke cost should be re-measured with `Scripts/benchmark-macos`
+  after P1 and P2.
+- The plan’s performance targets were measured on an M4 Max at 60 Hz with
+  other agents loading the machine. New numbers should record the same
+  environment details.
