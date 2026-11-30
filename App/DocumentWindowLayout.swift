@@ -63,6 +63,15 @@ enum DocumentWindowLayout {
             window.center()
             return
         }
+        // The size came from the main screen; the anchor's screen can be smaller.
+        let limit = NSSize(width: max(minimumWindowSize.width, visible.width - 2 * cascadeOffset),
+                           height: max(minimumWindowSize.height, visible.height - 2 * cascadeOffset))
+        if window.frame.width > limit.width || window.frame.height > limit.height {
+            window.setFrame(NSRect(origin: window.frame.origin,
+                                   size: NSSize(width: min(window.frame.width, limit.width),
+                                                height: min(window.frame.height, limit.height))),
+                            display: false)
+        }
         let size = window.frame.size
         var topLeft = NSPoint(x: anchor.frame.minX + cascadeOffset, y: anchor.frame.maxY - cascadeOffset)
         if topLeft.x + size.width > visible.maxX || topLeft.y - size.height < visible.minY {
