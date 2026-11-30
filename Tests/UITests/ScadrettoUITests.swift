@@ -47,6 +47,24 @@ final class ScadrettoUITests: XCTestCase {
     }
 
     @MainActor
+    func testSourceCaretRevealsItsModelInstance() throws {
+        let app = launch()
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Source Navigation.scad")
+        try Data("cube(2);\n".utf8).write(to: url)
+        let editor = open(url, in: app)
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 15)
+
+        editor.click()
+        editor.typeKey(.upArrow, modifierFlags: .command)
+        editor.typeKey(.rightArrow, modifierFlags: [])
+        editor.typeKey(.rightArrow, modifierFlags: [])
+        choose("Reveal in Model", from: "Model", in: app)
+        waitForText("cube", in: app.staticTexts["inspectorSelection"].firstMatch, timeout: 8)
+    }
+
+    @MainActor
     func testBothWorkspaceDividersResize() throws {
         let app = launch()
         defer { app.terminate() }

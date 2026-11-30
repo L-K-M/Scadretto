@@ -165,6 +165,8 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
                       keyEquivalent: "")
         model.addItem(withTitle: "Model Statistics…", action: #selector(ScadrettoDocument.showModelStatistics(_:)),
                       keyEquivalent: "")
+        model.addItem(withTitle: "Reveal in Model", action: #selector(ScadrettoDocument.revealInModel(_:)),
+                      keyEquivalent: "o").keyEquivalentModifierMask = [.command, .control]
         model.addItem(withTitle: "Shared-Source Constellation",
                       action: #selector(ScadrettoDocument.toggleConstellation(_:)),
                       keyEquivalent: "l").keyEquivalentModifierMask = [.command, .shift]
