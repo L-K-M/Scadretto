@@ -334,7 +334,7 @@ the HUD does not obscure the model at the minimum window size.
 
 ### D3. P2: no visible keyboard-shortcut help
 
-Evidence: standard views use Command-1 through Command-6, but there is no Help
+Evidence: standard views use Command-1 through Command-7, but there is no Help
 menu shortcut list or in-app discoverability for gestures, Space compare,
 Option constellation or Escape cancellation.
 
