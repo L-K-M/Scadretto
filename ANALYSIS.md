@@ -1,7 +1,7 @@
 # Scadretto analysis and backlog
 
-Review dates: 2026-11-30 through 2026-12-01. Baselines reviewed: `8c3ea92`
-(v0.1.1) and later main revisions; at consolidation `origin/main` was `9303632`.
+Review dates: 2026-11-30 to 2026-12-01. Baselines reviewed: `8c3ea92` (v0.1.1)
+and later main revisions; at this consolidation `origin/main` was `c4a9ba7`.
 
 This document consolidates the read-only `tmp.md` audits and the implementation
 work that followed them. Completed items are summarized once, then removed
@@ -1487,6 +1487,154 @@ accounts for one without duplicating active entries.
 | U5 caliper delta, U7 image export, U8 measurement | Existing F5, C2 and F5. |
 | D1-D12 novel ideas | Existing F1-F12. |
 
+## K. Fifth audit additions (2026-12-01)
+
+A fifth independent read of the same `8c3ea92` baseline, completed after the
+four audits above. It confirms A-J and adds the findings below, which were not
+already recorded. Overlaps are named rather than repeated.
+
+### K1. P3: read-only properties still enable the numeric field
+
+Evidence: `ScadrettoDocument.showProperty` sets `inspection.writable =
+!isComposing` regardless of `plan.dragBlocker` or the plan's read-only reason.
+The user can type a value into a dependency-file or unverified binding and
+only then be told the edit is not allowed.
+
+Impact: a confusing dead end for a read-only target; the plan asks for the
+reason up front. J10 asks disabled controls to explain themselves; this entry
+is the preceding case where the control is wrongly enabled.
+
+Proposal: disable the field and show the plan's reason whenever no numeric
+fallback is legal (dependency target, unverified binding, computed vector),
+while keeping it enabled for legal numeric fallbacks such as pitch at
+iteration zero.
+
+Acceptance: a read-only target shows its reason before typing; a legal numeric
+fallback still commits one undoable edit.
+
+### K2. P3: Save As to an existing destination reports a spurious conflict
+
+Evidence: `DiskBaseline.allowsWrite` returns `disk == .missing` when there is
+no acknowledged baseline, so `writeSafely` throws
+`DocumentSaveError.changedOnDisk` for a plain existing destination.
+
+Impact: the user is told another application changed the file when the real
+condition is a first-time Save As to an existing name. AppKit's normal
+overwrite flow is bypassed.
+
+Proposal: distinguish "destination exists" from "the file changed on disk" and
+let AppKit present the standard overwrite prompt, or add an explicit
+overwrite confirmation bound to the destination's current bytes.
+
+Acceptance: Save As to an existing name asks to overwrite or replace without
+claiming an external change; a genuine external change during a save still
+raises the conflict flow.
+
+### K3. P3: a keystroke with no affected ranges is swallowed silently
+
+Evidence: `ScadrettoDocument.changeText` returns early when `ranges` is empty,
+and `textView(_:shouldChangeTextInRanges:replacementStrings:)` has already
+told AppKit not to change the text. The editor keeps its old contents with no
+message.
+
+Impact: a rare editing action appears to do nothing, with no error to diagnose.
+
+Proposal: apply a no-op and report, or forward the change when the document
+cannot represent it, so the editor and the document never disagree silently.
+
+Acceptance: an empty affected-range change either reaches the document or
+produces a visible, actionable message; ordinary typing is unaffected.
+
+### K4. P3: `SourceBuffer.sha256` rehashes the whole file on every call
+
+Evidence: `sha256` is a computed property over `bytes`. It is called by
+`SourceSnapshot.span(for:)`, `PropertyBinding.authoringSpan`,
+`ScalarLiteral.init` and `EngineRequest.make`, so a property refresh or a
+request can hash the file more than once.
+
+Impact: small next to the old boundary rebuild, but it is pure repeated work
+on large files and the digest is fixed for the buffer's lifetime.
+
+Proposal: store the digest once at initialization, or cache it in a box keyed
+by the bytes. Keep `SourceBuffer` equatable on bytes.
+
+Acceptance: repeated digest calls on the same buffer are O(1); the worker's
+source digest still matches the exact bytes.
+
+### K5. P3: `SourceDocument.isEdited` compares the whole file
+
+Evidence: `isEdited` compares `buffer.bytes != savedBytes`, a full `Data`
+comparison, and `NSDocument.isDocumentEdited` is queried frequently by AppKit.
+
+Impact: a large document pays a full memcmp on each edited-state query.
+
+Proposal: track a dirty flag in `SourceDocument`, set on `apply`/`reload` and
+cleared on `acknowledgeSaved`, or compare stored digests.
+
+Acceptance: edited-state queries are O(1); external-change and autosave flows
+still see the same edited state.
+
+### K6. P2: parameter scrubbing from the source
+
+Hover a numeric literal, press a shortcut, and scroll or use a small slider to
+change it. The constellation shows every affected instance live and releasing
+the gesture commits one verified patch. This is the direct, one-parameter form
+of F3 and reuses the existing handle, constellation and planning paths.
+
+Acceptance: scrubbing previews the same affected set as a drag; Escape or a
+zero delta leaves bytes and undo untouched; the committed value round-trips
+through save and reopen.
+
+### K7. P3: scratch expression pane
+
+A small pane that evaluates an expression against the current document and
+prints the value, so a user can try a formula before writing it into the
+source. It must not become a second source of truth.
+
+Acceptance: the pane reads the current bindings, never mutates the document,
+and is unavailable while the worker is unavailable without blocking editing.
+
+### K8. P3: auto-name anonymous arguments
+
+When a call has anonymous numeric arguments, suggest a name from the formal
+and offer to introduce a named assignment at a verified boundary. This makes
+the later visual edit and the inspector scope easier to read.
+
+Acceptance: the inserted assignment is one undoable edit, the call still
+evaluates to the same value, and the user can decline without a byte change.
+
+## Fifth-audit consolidation map
+
+The fifth audit's `tmp.md` was a working document; its findings are accounted
+for here without duplicating active entries.
+
+| Original IDs | Disposition |
+|---|---|
+| B1 | Completed by PR #162. |
+| B2 | New K3. |
+| B3, P1, P2 | Completed by PR #161; the remaining syntax paint and incremental parse stay in B1 and PR #152. |
+| B4 | Existing A2 and the error-scene outline note. |
+| B5 | New K1; adjacent J10. |
+| B6 | New K2. |
+| B7 | Existing D7 and J9. |
+| P3 | Existing B1 and PR #152. |
+| P4 | New K4. |
+| P5 | New K5. |
+| P6 | Existing J6 and B5. |
+| P7 | Existing B2. |
+| F1 | Completed by PR #143. |
+| F2 | Existing D4. |
+| F3 | Completed by PR #165. |
+| F4 | Existing F5. |
+| F5 | Existing editor conveniences and C11. |
+| F6 | Existing C10. |
+| F7 | Existing D5. |
+| F8 | Existing F6. |
+| F9 | Existing E1 and E2. |
+| F10 | Existing C4, C5 and C6. |
+| Visual findings | Existing D1, D2, D7, J9 and E1-E5. |
+| Novel ideas | Existing F1-F12; new K6-K8. |
+
 ## H. Recommended implementation sequence
 
 1. I1/I2/I4: close conflict presentation, completion and diagnostic/failure
@@ -1500,9 +1648,10 @@ accounts for one without duplicating active entries.
 5. E1/E2/I7: improve appearance, depth cues and dependency navigation while
    protecting frame pacing.
 6. J1/J3/J4/J5/J6: close the fourth audit's correctness and inspector-state
-   findings, which are small and self-contained.
-7. C4/C5/C6, I5/I8/I9 and the remaining P3 ideas: pursue as separately designed
-   projects.
+   findings, which are small and self-contained. K1-K5 are small correctness
+   and per-refresh wins that can land in the same pass.
+7. C4/C5/C6, I5/I8/I9, K6-K8 and the remaining P3 ideas: pursue as separately
+   designed projects.
 
 Keep each implementation in a focused pull request with regression coverage.
 Do not fold larger items into an unfocused overhaul.

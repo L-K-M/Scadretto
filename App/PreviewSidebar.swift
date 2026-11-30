@@ -31,6 +31,7 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
     }
 
     private let instanceOutline = NSOutlineView()
+    private let outlineEmpty = NSTextField(wrappingLabelWithString: "No executed instances")
     private let console = NSTextView(usingTextLayoutManager: false)
     private let filter = NSPopUpButton()
     private let diagnosticMenu = NSPopUpButton()
@@ -89,6 +90,16 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
         outlineScroll.hasVerticalScroller = true
         outlineScroll.autohidesScrollers = true
         outlineScroll.documentView = instanceOutline
+        outlineEmpty.textColor = .secondaryLabelColor
+        outlineEmpty.alignment = .center
+        outlineEmpty.setAccessibilityIdentifier("emptyInstances")
+        outlineEmpty.translatesAutoresizingMaskIntoConstraints = false
+        outlineScroll.addSubview(outlineEmpty)
+        NSLayoutConstraint.activate([
+            outlineEmpty.centerXAnchor.constraint(equalTo: outlineScroll.centerXAnchor),
+            outlineEmpty.centerYAnchor.constraint(equalTo: outlineScroll.centerYAnchor),
+            outlineEmpty.widthAnchor.constraint(equalTo: outlineScroll.widthAnchor, constant: -24),
+        ])
 
         let instancesHeading = NSTextField(labelWithString: "Instances")
         instancesHeading.font = .boldSystemFont(ofSize: NSFont.smallSystemFontSize)
@@ -127,13 +138,15 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
 
     func show(result: EvaluationResult, instances: [InstanceRecord], operations: [OperationRecord]) {
         self.result = result
+        let visibleInstances = result.scene?.mesh == nil
+            && instances.allSatisfy({ $0.name == "group" && $0.span == nil }) ? [] : instances
         var roles: [UInt32: OperationRole] = [:]
         for operation in operations {
             for child in operation.children { roles[child.instanceID] = child.role }
         }
         byID = [:]
         roots = []
-        for instance in instances {
+        for instance in visibleInstances {
             let item = Item(instance: instance, role: roles[instance.id])
             if let parent = instance.parent.flatMap({ byID[$0] }) {
                 parent.children.append(item)
@@ -158,6 +171,7 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
             }
         }
         instanceOutline.deselectAll(nil)
+        outlineEmpty.isHidden = !roots.isEmpty
         showCandidates([])
 
         messages = result.console.map {
@@ -330,6 +344,7 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
     private let fieldRow = NSStackView()
     private let detail = NSTextField(wrappingLabelWithString: "")
     private var inspection: DiameterInspection?
+    private var originalFieldValue: String?
     /// The selection and property VoiceOver last heard about, so a refresh of the same
     /// selection after an evaluation stays quiet.
     private var announcedSelection: (title: String, property: String)?
@@ -447,7 +462,25 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
     }
 
     func controlTextDidBeginEditing(_ notification: Notification) {
-        (notification.userInfo?["NSFieldEditor"] as? NSTextView)?.allowsUndo = false
+        guard let fieldEditor = notification.userInfo?["NSFieldEditor"] as? NSTextView else { return }
+        fieldEditor.allowsUndo = false
+        originalFieldValue = field.stringValue
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        if let originalFieldValue {
+            textView.string = originalFieldValue
+            field.stringValue = originalFieldValue
+        }
+        self.originalFieldValue = nil
+        field.abortEditing()
+        showMessage(inspection?.detail ?? "")
+        return true
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        originalFieldValue = nil
     }
 
     @objc private func commit() { onCommit?(field.stringValue) }

@@ -236,6 +236,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         workspace.onPresentationChange = { [weak self, weak controller] in
             if let self, controller === editor { refreshInspector() }
         }
+        workspace.onRetry = { [weak self] in self?.retryPreview(nil) }
         controller.onSyntaxReady = { [weak self, weak controller] in
             if let self, controller === editor { refreshInspector() }
         }

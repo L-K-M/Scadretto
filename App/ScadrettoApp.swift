@@ -192,7 +192,7 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
 
     /// Opens an editable untitled copy of the mounting-plate example. The build copies it from
     /// Tests/Fixtures/mounting-plate.scad; the bundled file itself is never written.
-    @objc private func openExample(_ sender: Any?) {
+    @objc func openExample(_ sender: Any?) {
         let documents = NSDocumentController.shared
         do {
             guard let url = Bundle.main.url(forResource: "mounting-plate", withExtension: "scad") else {
