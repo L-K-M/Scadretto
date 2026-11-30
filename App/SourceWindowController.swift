@@ -347,8 +347,11 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn, let self,
-                  let line = Int(field.stringValue.trimmingCharacters(in: .whitespaces)) else { return }
+            guard response == .alertFirstButtonReturn, let self else { return }
+            guard let line = Int(field.stringValue.trimmingCharacters(in: .whitespaces)) else {
+                NSSound.beep()
+                return
+            }
             selectLine(min(max(line, 1), lines))
         }
     }

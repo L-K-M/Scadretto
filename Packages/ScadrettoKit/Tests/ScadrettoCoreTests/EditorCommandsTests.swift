@@ -58,6 +58,9 @@ private func result(_ change: EditorChange?, on text: String) -> String? {
 }
 
 @Test func tabInsertsSpacesToTheNextStopOrIndentsSelectedLines() {
+    let (word, selected) = marked("a<bc>d")
+    #expect(result(EditorCommands.tab(in: word, selection: selected, unit: "    "), on: word) == "a   |d",
+            "A selection within one line is replaced, as typing a tab would")
     let (plain, caret) = marked("ab|c")
     #expect(result(EditorCommands.tab(in: plain, selection: caret, unit: "    "), on: plain) == "ab  |c")
     #expect(result(EditorCommands.tab(in: plain, selection: caret, unit: "\t"), on: plain) == "ab\t|c")
@@ -73,6 +76,10 @@ private func result(_ change: EditorChange?, on text: String) -> String? {
     #expect(result(EditorCommands.shiftRight(in: line, selection: caret, unit: "    "), on: line) == "    a|();")
     let (start, atStart) = marked("|a();")
     #expect(result(EditorCommands.shiftRight(in: start, selection: atStart, unit: "  "), on: start) == "  |a();")
+    let (blank, blankLines) = marked("a();\n<\n\n>b();")
+    #expect(EditorCommands.shiftRight(in: blank, selection: blankLines, unit: "  ") == nil,
+            "Only blank lines leave nothing to indent")
+    #expect(EditorCommands.tab(in: blank, selection: blankLines, unit: "  ") == nil)
 }
 
 @Test func aSelectionEndingAtALineStartLeavesThatLineAlone() {

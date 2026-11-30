@@ -68,9 +68,10 @@ public enum EditorCommands {
                             selection: NSRange(location: selection.location + insertion.utf16.count, length: 0))
     }
 
-    /// Tab: indents every selected line when the selection spans lines, otherwise inserts
-    /// spaces to the next indentation stop (or a tab, when the file indents with tabs).
-    public static func tab(in text: String, selection: NSRange, unit: String) -> EditorChange {
+    /// Tab: indents every selected line when the selection spans lines. Otherwise it replaces
+    /// the selection, as typing a tab would, with spaces to the next indentation stop (or a tab,
+    /// when the file indents with tabs). Nil when a multi-line selection has no text to indent.
+    public static func tab(in text: String, selection: NSRange, unit: String) -> EditorChange? {
         let string = text as NSString
         if spansLines(selection, in: string) { return shiftRight(in: text, selection: selection, unit: unit) }
         let lineStart = string.lineRange(for: NSRange(location: selection.location, length: 0)).location
@@ -81,9 +82,11 @@ public enum EditorCommands {
     }
 
     /// Shift Right: one indentation step at the start of every selected line that has text.
-    public static func shiftRight(in text: String, selection: NSRange, unit: String) -> EditorChange {
+    /// Nil when no selected line has text.
+    public static func shiftRight(in text: String, selection: NSRange, unit: String) -> EditorChange? {
         let string = text as NSString
         let lines = selectedLines(selection, in: string).filter { $0.content.length > 0 }
+        guard !lines.isEmpty else { return nil }
         let ranges = lines.map { NSRange(location: $0.content.location, length: 0) }
         return change(ranges: ranges, replacements: ranges.map { _ in unit }, selection: selection, in: string)
     }
