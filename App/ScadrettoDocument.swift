@@ -993,6 +993,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             case #selector(toggleOrthographic(_:)): menu.state = viewport.orthographic ? .on : .off
             case #selector(toggleEdges(_:)): menu.state = viewport.showsEdges ? .on : .off
             case #selector(toggleAxes(_:)): menu.state = viewport.showsAxes ? .on : .off
+            case #selector(toggleGrid(_:)): menu.state = viewport.showsGrid ? .on : .off
             case #selector(toggleOrbitPan(_:)): menu.state = viewport.swapsOrbitAndPan ? .on : .off
             case #selector(setDragSnap(_:)): menu.state = (menu.representedObject as? Double) == viewport.dragSnapIncrement ? .on : .off
             case #selector(toggleConstellation(_:)): menu.state = keyEditor?.isConstellationPinned == true ? .on : .off
@@ -1358,6 +1359,13 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         viewport.showsAxes.toggle()
         sender.state = viewport.showsAxes ? .on : .off
         UserDefaults.standard.set(viewport.showsAxes, forKey: "showsAxes")
+    }
+
+    @IBAction func toggleGrid(_ sender: NSMenuItem) {
+        guard let viewport = keyEditor?.previewWorkspace.viewport else { return }
+        viewport.showsGrid.toggle()
+        sender.state = viewport.showsGrid ? .on : .off
+        UserDefaults.standard.set(viewport.showsGrid, forKey: "showsGrid")
     }
 
     @IBAction func toggleOrbitPan(_ sender: NSMenuItem) {

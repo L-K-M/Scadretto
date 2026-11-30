@@ -98,4 +98,42 @@ public struct ViewportMeshUpload: Sendable {
             + line(SIMD3(0, 1, 0), SIMD3(0.25, 0.75, 0.25))
             + line(SIMD3(0, 0, 1), SIMD3(0.28, 0.42, 0.95))
     }
+
+    /// Reference-grid vertices in render space, on the plane through the
+    /// model's base. The grid covers the model's XY extent with a decimal step
+    /// near one eighth of that extent, so the spacing reads as 1, 2, 5, 10 and
+    /// so on at any scale. Empty when the bounds are missing or degenerate.
+    static func gridVertexData(bounds: ViewportBounds, renderOrigin: SIMD3<Double>) -> [ViewportVertex] {
+        let extent = max(bounds.size.x, bounds.size.y)
+        guard extent.isFinite, extent > 0 else { return [] }
+        let span = extent * 1.25
+        let magnitude = pow(10, floor(log10(max(span / 8, 1e-9))))
+        let step = max(magnitude, 1e-6)
+        let startX = floor((bounds.center.x - span) / step) * step
+        let endX = ceil((bounds.center.x + span) / step) * step
+        let startY = floor((bounds.center.y - span) / step) * step
+        let endY = ceil((bounds.center.y + span) / step) * step
+        let z = bounds.min.z
+        let color = SIMD3<Float>(0.30, 0.34, 0.42)
+        var vertices: [ViewportVertex] = []
+        vertices.reserveCapacity(Int((endX - startX) / step + (endY - startY) / step + 8) * 2)
+        func line(_ a: SIMD3<Double>, _ b: SIMD3<Double>) {
+            for point in [a, b] {
+                let rebased = SIMD3<Float>(point - renderOrigin)
+                vertices.append(ViewportVertex(x: rebased.x, y: rebased.y, z: rebased.z,
+                                                a: color.x, b: color.y, c: color.z))
+            }
+        }
+        var x = startX
+        while x <= endX + step * 0.5 {
+            line(SIMD3(x, startY, z), SIMD3(x, endY, z))
+            x += step
+        }
+        var y = startY
+        while y <= endY + step * 0.5 {
+            line(SIMD3(startX, y, z), SIMD3(endX, y, z))
+            y += step
+        }
+        return vertices
+    }
 }

@@ -56,6 +56,7 @@ final class PreviewWorkspace {
             viewport.swapsOrbitAndPan = UserDefaults.standard.bool(forKey: "swapsOrbitAndPan")
             viewport.showsEdges = UserDefaults.standard.bool(forKey: "showsEdges")
             viewport.showsAxes = UserDefaults.standard.bool(forKey: "showsAxes")
+            viewport.showsGrid = UserDefaults.standard.bool(forKey: "showsGrid")
             viewport.dragSnapIncrement = UserDefaults.standard.double(forKey: "dragSnapIncrement")
             viewport.setAccessibilityElement(true)
             viewport.setAccessibilityRole(.group)

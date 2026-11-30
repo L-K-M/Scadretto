@@ -136,6 +136,7 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
                      keyEquivalent: "")
         view.addItem(withTitle: "Show Edges", action: #selector(ScadrettoDocument.toggleEdges(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Show Axes", action: #selector(ScadrettoDocument.toggleAxes(_:)), keyEquivalent: "")
+        view.addItem(withTitle: "Show Grid", action: #selector(ScadrettoDocument.toggleGrid(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Swap Orbit and Pan", action: #selector(ScadrettoDocument.toggleOrbitPan(_:)),
                      keyEquivalent: "")
         let snap = addMenu("Drag Snap", to: view)

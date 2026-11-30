@@ -323,4 +323,31 @@ final class ViewportMathTests: XCTestCase {
         camera.frameAll(mesh.bounds!, aspect: 800 / 600)
         XCTAssertNotNil(transform(for: camera, upload: upload).project(mesh.positions[0]))
     }
+
+    func testGridCoversTheModelBaseWithDecimalSteps() {
+        let bounds = ViewportBounds(min: SIMD3(-10, -20, 0), max: SIMD3(30, 20, 5))
+        let vertices = ViewportMeshUpload.gridVertexData(bounds: bounds, renderOrigin: .zero)
+        XCTAssertFalse(vertices.isEmpty)
+        XCTAssertEqual(vertices.count % 2, 0)
+        for vertex in vertices {
+            XCTAssertEqual(vertex.z, 0, accuracy: 1e-6)
+        }
+        let xs = vertices.map { Double($0.x) }
+        let ys = vertices.map { Double($0.y) }
+        XCTAssertLessThanOrEqual(xs.min()!, -10)
+        XCTAssertGreaterThanOrEqual(xs.max()!, 30)
+        XCTAssertLessThanOrEqual(ys.min()!, -20)
+        XCTAssertGreaterThanOrEqual(ys.max()!, 20)
+
+        let uniqueX = Set(xs).sorted()
+        if uniqueX.count > 1 {
+            let step = uniqueX[1] - uniqueX[0]
+            let magnitude = pow(10, floor(log10(step)))
+            XCTAssertEqual(step, magnitude, accuracy: magnitude * 1e-5)
+        }
+
+        let degenerate = ViewportMeshUpload.gridVertexData(
+            bounds: ViewportBounds(min: .zero, max: .zero), renderOrigin: .zero)
+        XCTAssertTrue(degenerate.isEmpty)
+    }
 }

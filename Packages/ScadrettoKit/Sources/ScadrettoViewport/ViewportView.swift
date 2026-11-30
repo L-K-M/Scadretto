@@ -112,6 +112,12 @@ public final class ViewportView: MTKView {
         didSet { needsDisplay = true }
     }
 
+    /// Draws a reference grid on the plane through the model's base, sized to
+    /// the scene. Off by default so the shaded model stays the subject.
+    public var showsGrid = false {
+        didSet { if showsGrid != oldValue { needsDisplay = true } }
+    }
+
     /// Preference that swaps orbit and pan for left-drag, precise scroll and
     /// their Shift variants. Right-drag always pans.
     public var swapsOrbitAndPan = false
@@ -906,6 +912,7 @@ extension ViewportView: MTKViewDelegate {
             transform: transform,
             showsEdges: showsEdges,
             showsAxes: showsAxes,
+            showsGrid: showsGrid,
             stale: isSceneStale,
             overlay: overlay,
             cut: cut
@@ -951,6 +958,8 @@ final class ViewportRenderer {
     private var previousMesh: MeshBuffers?
     private var ghost: MeshBuffers?
     private var axesBuffer: MTLBuffer?
+    private var gridBuffer: MTLBuffer?
+    private var gridVertexCount = 0
 
     init(device: MTLDevice, library: MTLLibrary) throws {
         self.device = device
@@ -1023,6 +1032,15 @@ final class ViewportRenderer {
         axesBuffer = ViewportMeshUpload.axesVertexData(length: axesLength, renderOrigin: upload.renderOrigin).withUnsafeBytes { bytes in
             device.makeBuffer(bytes: bytes.baseAddress!, length: bytes.count, options: .storageModeShared)
         }
+        let gridVertices = upload.bounds.map {
+            ViewportMeshUpload.gridVertexData(bounds: $0, renderOrigin: upload.renderOrigin)
+        } ?? []
+        gridVertexCount = gridVertices.count
+        gridBuffer = gridVertices.isEmpty ? nil : gridVertices.withUnsafeBytes { bytes in
+            bytes.baseAddress.flatMap {
+                device.makeBuffer(bytes: $0, length: bytes.count, options: .storageModeShared)
+            }
+        }
     }
 
     func uploadGhost(_ upload: ViewportMeshUpload?) {
@@ -1047,8 +1065,8 @@ final class ViewportRenderer {
     }
 
     func draw(in descriptor: MTLRenderPassDescriptor, drawable: CAMetalDrawable,
-              transform: ViewportTransform, showsEdges: Bool, showsAxes: Bool, stale: Bool,
-              overlay: [ViewportVertex], cut: Cut?) {
+              transform: ViewportTransform, showsEdges: Bool, showsAxes: Bool, showsGrid: Bool,
+              stale: Bool, overlay: [ViewportVertex], cut: Cut?) {
         guard let commands = queue.makeCommandBuffer(),
               let encoder = commands.makeRenderCommandEncoder(descriptor: descriptor) else { return }
 
@@ -1113,6 +1131,18 @@ final class ViewportRenderer {
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
             encoder.drawPrimitives(type: .line, vertexStart: 0, vertexCount: 6)
+        }
+
+        // The grid is depth-tested, so the model occludes it. It is skipped
+        // during a comparison cut, where the two sides use different origins.
+        if showsGrid, cut == nil, let gridBuffer {
+            encoder.setDepthStencilState(depthState)
+            encoder.setDepthBias(0, slopeScale: 0, clamp: 0)
+            encoder.setRenderPipelineState(linePipeline)
+            encoder.setVertexBuffer(gridBuffer, offset: 0, index: 0)
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
+            encoder.drawPrimitives(type: .line, vertexStart: 0, vertexCount: gridVertexCount)
         }
 
         if !stale, cut == nil, let ghost {
