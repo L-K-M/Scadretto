@@ -1476,7 +1476,7 @@ accounts for one without duplicating active entries.
 | P3 constellation recompute | New J17. |
 | F1 app icon | Completed app-icon work. |
 | F2 Open Recent | New J12; PR #159 and `feature/open-recent`. |
-| F3 Frame Selection | Existing D3; implemented in PR #150; concurrent PR #164. |
+| F3 Frame Selection | Done in PR #150; concurrent PR #164. |
 | F4 toolbar, F5 welcome, F6 help, F7 editor preferences, F8 diagnostic gutter, F9 quick open, F10 menu extras, F11 path display, F12 outline virtualization | Existing D2, D4, I9, editor-conveniences, I4, C10, I6 and B5. |
 | V4 axes default, V7 appearance, V8 shading | Existing E1, E2 and E3. |
 | V5 gutter and wrapping | Existing I6 and editor-conveniences. |
