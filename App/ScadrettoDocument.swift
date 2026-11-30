@@ -4,6 +4,7 @@ import ScadrettoCore
 import ScadrettoEngineClient
 import ScadrettoPlanning
 import ScadrettoViewport
+import UniformTypeIdentifiers
 
 private struct DocumentIO: Sendable {
     var pendingRead: SourceBuffer?
@@ -1012,6 +1013,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             guard let viewport = keyEditor?.previewWorkspace.viewport else { return false }
             return viewport.canCompare && !viewport.isDraggingHandle
         }
+        if item.action == #selector(exportSTL(_:)) { return canExportSTL }
         if item.action == #selector(undoSource(_:)) {
             let typing = typingEnd != nil
             if let menu = item as? NSMenuItem {
@@ -1384,6 +1386,46 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         alert.beginSheetModal(for: window)
     }
 
+    private var canExportSTL: Bool {
+        guard case .outcome(.rendered, _) = lastPhase,
+              let preview, let result = preview.outcome?.result,
+              preview.acceptsNavigation(from: result) else { return false }
+        return result.scene?.mesh?.indices.isEmpty == false
+    }
+
+    /// Exports an immutable snapshot of the accepted world-space mesh. A newer
+    /// evaluation cannot change the file being written, and source is never touched.
+    @IBAction func exportSTL(_ sender: Any?) {
+        guard canExportSTL, let result = preview?.outcome?.result, let sceneMesh = result.scene?.mesh,
+              let window = keyEditor?.window else {
+            NSApp.presentError(DocumentExportError.noCurrentMesh)
+            return
+        }
+        let mesh = ViewportMesh(positions: sceneMesh.positions, indices: sceneMesh.indices)
+        let panel = NSSavePanel()
+        panel.title = "Export STL"
+        panel.message = "Export the currently accepted solid preview as a binary STL."
+        panel.prompt = "Export"
+        panel.nameFieldStringValue = (fileName as NSString).deletingPathExtension
+        if let fileURL { panel.directoryURL = fileURL.deletingLastPathComponent() }
+        panel.allowedContentTypes = [UTType(filenameExtension: "stl") ?? .data]
+        panel.canCreateDirectories = true
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            Task { @MainActor in
+                do {
+                    let data = try await Task.detached(priority: .userInitiated) {
+                        try BinarySTL.data(for: mesh)
+                    }.value
+                    try data.write(to: url, options: .atomic)
+                    Announcements.post("Exported \(mesh.indices.count / 3) triangles to \(url.lastPathComponent).")
+                } catch {
+                    NSApp.presentError(error)
+                }
+            }
+        }
+    }
+
     private func reveal(file: UInt32, span: WireSpan?, in result: EvaluationResult) {
         guard let preview, preview.acceptsNavigation(from: result),
               let record = result.files.first(where: { $0.id == file }) else { return }
@@ -1418,6 +1460,14 @@ private enum DocumentSaveError: LocalizedError {
 
     var errorDescription: String? {
         "The file changed on disk. Choose Save As to keep your edits in a separate file, or Revert to reload the disk version."
+    }
+}
+
+private enum DocumentExportError: LocalizedError {
+    case noCurrentMesh
+
+    var errorDescription: String? {
+        "Export requires a current solid preview. Wait for the model to finish evaluating, then try again."
     }
 }
 

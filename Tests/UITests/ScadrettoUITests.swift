@@ -279,6 +279,47 @@ final class ScadrettoUITests: XCTestCase {
     }
 
     @MainActor
+    func testExportSTLWritesTheAcceptedMeshWithoutChangingSource() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        let sourceURL = directory.appending(path: "Export Cube.scad")
+        let source = Data("cube([2, 3, 4]);\n".utf8)
+        try source.write(to: sourceURL)
+        let editor = open(sourceURL, in: app)
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 15)
+
+        let exportURL = directory.appending(path: "Export Cube.stl")
+        choose("Export STL…", from: "File", in: app)
+        XCTAssertTrue(app.sheets.buttons["Export"].waitForExistence(timeout: 5), "Expected the Export STL save panel")
+        let nameField = app.textFields["saveAsNameTextField"].firstMatch
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5))
+        nameField.click()
+        nameField.typeKey("a", modifierFlags: .command)
+        nameField.typeText(exportURL.lastPathComponent)
+        app.sheets.buttons["Export"].click()
+        let exported = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (try? Data(contentsOf: exportURL).count) ?? 0 >= 84 + 12 * 50
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [exported], timeout: 10), .completed, "STL export did not finish")
+        let data = try Data(contentsOf: exportURL)
+        XCTAssertEqual(data.count, 84 + 12 * 50)
+        let count = data[80..<84].withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) }
+        XCTAssertEqual(count, 12)
+        XCTAssertEqual(try Data(contentsOf: sourceURL), source, "Export must not rewrite the source")
+
+        editor.click()
+        editor.typeKey("a", modifierFlags: .command)
+        editor.typeText("cube(;")
+        waitForText("Preview out of date", in: app.staticTexts["renderStatus"].firstMatch, timeout: 15)
+        app.menuBarItems["File"].click()
+        let exportItem = app.menuItems["Export STL…"].firstMatch
+        XCTAssertTrue(exportItem.waitForExistence(timeout: 5))
+        XCTAssertFalse(exportItem.isEnabled, "A stale or failed preview must not be exportable")
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    @MainActor
     func testUnsavedDependencyEditsAreLabeledUntilSaved() throws {
         let app = launch()
         defer { app.terminate() }
