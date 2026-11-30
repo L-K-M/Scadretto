@@ -70,6 +70,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     /// A disk check waits for a running save or text composition to finish.
     private var diskCheckPending = false
     private var diskWindows: [NSWindowController] = []
+    private var statisticsWindow: ModelStatisticsWindowController?
     private var activation: (any NSObjectProtocol)?
     private var dependencyEdits: (any NSObjectProtocol)?
     /// Included and used files of the latest outcome, by resolved path.
@@ -172,6 +173,12 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             }
             refreshInspector()
             if case .outcome(let outcome, _) = phase { noteDependencies(of: outcome.result) }
+            if let statisticsWindow, case .outcome(let outcome, _) = phase {
+                let scene = outcome.result.scene
+                statisticsWindow.update(stats: scene?.mesh?.statistics,
+                                        instances: scene?.instances.count ?? 0,
+                                        operands: scene?.operands.count ?? 0)
+            }
         }
         dependencyEdits = NotificationCenter.default.addObserver(
             forName: Self.fileTextDidChange, object: nil, queue: .main
@@ -1067,6 +1074,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         if let dependencyEdits { NotificationCenter.default.removeObserver(dependencyEdits) }
         for window in diskWindows { window.close() }
         diskWindows = []
+        statisticsWindow?.close()
+        statisticsWindow = nil
         super.close()
         // Unsaved text discarded here no longer differs from the file.
         NotificationCenter.default.post(name: Self.fileTextDidChange, object: self)
@@ -1386,6 +1395,18 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         alert.beginSheetModal(for: window)
     }
 
+    @IBAction func showModelStatistics(_ sender: Any?) {
+        let window = statisticsWindow ?? ModelStatisticsWindowController()
+        statisticsWindow = window
+        if let outcome = preview?.outcome {
+            let scene = outcome.result.scene
+            window.update(stats: scene?.mesh?.statistics,
+                          instances: scene?.instances.count ?? 0,
+                          operands: scene?.operands.count ?? 0)
+        }
+        window.showWindow(nil)
+    }
+
     private var canExportSTL: Bool {
         guard case .outcome(.rendered, _) = lastPhase,
               let preview, let result = preview.outcome?.result,
@@ -1452,6 +1473,64 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             return try? buffer.textRange(for: Int(span.start)..<Int(span.end))
         }
         keyEditor?.reveal(range)
+    }
+}
+
+/// A small panel that shows the measures of the last accepted model.
+@MainActor
+private final class ModelStatisticsWindowController: NSWindowController {
+    private let text = NSTextView(usingTextLayoutManager: false)
+
+    init() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 300),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = "Model Statistics"
+        window.minSize = NSSize(width: 360, height: 220)
+        window.isReleasedWhenClosed = false
+        text.isEditable = false
+        text.isSelectable = true
+        text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        text.textContainerInset = NSSize(width: 12, height: 10)
+        text.setAccessibilityIdentifier("modelStatistics")
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = text
+        window.contentView = scroll
+        super.init(window: window)
+        window.center()
+        update(stats: nil, instances: 0, operands: 0)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    func update(stats: ModelStatistics?, instances: Int, operands: Int) {
+        text.string = Self.text(stats: stats, instances: instances, operands: operands)
+    }
+
+    private static func text(stats: ModelStatistics?, instances: Int, operands: Int) -> String {
+        guard let stats else {
+            return "No accepted model.\n\nOpen a document and wait for the preview to finish."
+        }
+        func number(_ value: Double) -> String {
+            value.formatted(.number.grouping(.never).precision(.significantDigits(1...9)))
+        }
+        func vector(_ value: SIMD3<Double>) -> String {
+            "(\(number(value.x)), \(number(value.y)), \(number(value.z)))"
+        }
+        return """
+        Vertices: \(stats.vertexCount)
+        Triangles: \(stats.triangleCount)
+        Dimensions: \(vector(stats.dimensions))
+        Bounds min: \(vector(stats.bounds.min))
+        Bounds max: \(vector(stats.bounds.max))
+        Surface area: \(number(stats.surfaceArea))
+        Signed volume: \(number(stats.signedVolume))
+        Instances: \(instances)
+        Operands: \(operands)
+        """
     }
 }
 

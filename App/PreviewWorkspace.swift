@@ -67,6 +67,8 @@ final class PreviewWorkspace {
                          keyEquivalent: "")
             menu.addItem(withTitle: "Show Edges", action: #selector(ScadrettoDocument.toggleEdges(_:)), keyEquivalent: "")
             menu.addItem(withTitle: "Show Axes", action: #selector(ScadrettoDocument.toggleAxes(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Model Statistics", action: #selector(ScadrettoDocument.showModelStatistics(_:)),
+                         keyEquivalent: "")
             menu.addItem(.separator())
             menu.addItem(withTitle: "Shared-Source Constellation",
                          action: #selector(ScadrettoDocument.toggleConstellation(_:)), keyEquivalent: "")
