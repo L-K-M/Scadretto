@@ -20,6 +20,11 @@ public enum PropertyEntry {
         if let decimal = locale.decimalSeparator, decimal != ".", !input.contains(".") {
             input = input.replacingOccurrences(of: decimal, with: ".")
         }
+        // Swift's Double accepts hexadecimal forms such as 0x10. A dimension
+        // field is decimal, so refuse them rather than silently writing 16.
+        var mantissa = input
+        if let first = mantissa.first, first == "+" || first == "-" { mantissa.removeFirst() }
+        guard !mantissa.lowercased().hasPrefix("0x") else { return nil }
         guard let value = Double(input), value.isFinite else { return nil }
         return value
     }
