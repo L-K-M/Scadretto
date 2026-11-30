@@ -1412,24 +1412,48 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         keyEditor?.previewWorkspace.viewport?.setStandardView(views[sender.tag])
     }
 
-    @IBAction func toggleOrthographic(_ sender: NSMenuItem) {
+    @IBAction func toggleOrthographic(_ sender: Any?) {
         guard let viewport = keyEditor?.previewWorkspace.viewport else { return }
         viewport.orthographic.toggle()
-        sender.state = viewport.orthographic ? .on : .off
+        (sender as? NSMenuItem)?.state = viewport.orthographic ? .on : .off
+        (sender as? NSButton)?.state = viewport.orthographic ? .on : .off
+        syncToolbarToggles()
     }
 
-    @IBAction func toggleEdges(_ sender: NSMenuItem) {
+    @IBAction func toggleEdges(_ sender: Any?) {
         guard let viewport = keyEditor?.previewWorkspace.viewport else { return }
         viewport.showsEdges.toggle()
-        sender.state = viewport.showsEdges ? .on : .off
+        (sender as? NSMenuItem)?.state = viewport.showsEdges ? .on : .off
+        (sender as? NSButton)?.state = viewport.showsEdges ? .on : .off
         UserDefaults.standard.set(viewport.showsEdges, forKey: "showsEdges")
+        syncToolbarToggles()
     }
 
-    @IBAction func toggleAxes(_ sender: NSMenuItem) {
+    @IBAction func toggleAxes(_ sender: Any?) {
         guard let viewport = keyEditor?.previewWorkspace.viewport else { return }
         viewport.showsAxes.toggle()
-        sender.state = viewport.showsAxes ? .on : .off
+        (sender as? NSMenuItem)?.state = viewport.showsAxes ? .on : .off
+        (sender as? NSButton)?.state = viewport.showsAxes ? .on : .off
         UserDefaults.standard.set(viewport.showsAxes, forKey: "showsAxes")
+        syncToolbarToggles()
+    }
+
+    private func syncToolbarToggles() {
+        for controller in windows {
+            for item in controller.window?.toolbar?.items ?? [] {
+                guard let button = item.view as? NSButton else { continue }
+                switch button.action {
+                case #selector(toggleOrthographic(_:)):
+                    button.state = controller.previewWorkspace.viewport?.orthographic == true ? .on : .off
+                case #selector(toggleEdges(_:)):
+                    button.state = controller.previewWorkspace.viewport?.showsEdges == true ? .on : .off
+                case #selector(toggleAxes(_:)):
+                    button.state = controller.previewWorkspace.viewport?.showsAxes == true ? .on : .off
+                default:
+                    break
+                }
+            }
+        }
     }
 
     @IBAction func toggleOrbitPan(_ sender: NSMenuItem) {

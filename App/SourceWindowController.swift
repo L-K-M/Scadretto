@@ -195,9 +195,6 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         item.image = image
         item.label = label
         item.title = label
-        item.target = sourceDocument
-        item.action = action
-        item.isEnabled = true
         if [ToolbarID.orthographic, ToolbarID.edges, ToolbarID.axes].contains(identifier) {
             let button = NSButton(image: image ?? NSImage(), target: sourceDocument, action: action)
             button.setButtonType(.toggle)
@@ -206,6 +203,10 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
             button.setAccessibilityIdentifier("toolbar\(label)")
             button.setAccessibilityLabel(label)
             item.view = button
+        } else {
+            item.target = sourceDocument
+            item.action = action
+            item.isEnabled = true
         }
         return item
     }
