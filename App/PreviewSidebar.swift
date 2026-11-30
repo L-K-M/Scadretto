@@ -271,11 +271,24 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
             let group = row.group.lowercased()
             if filter.indexOfSelectedItem == 1 && ["echo", "trace"].contains(group) { continue }
             if filter.indexOfSelectedItem == 2 && group != "echo" { continue }
-            var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+            var attributes: [NSAttributedString.Key: Any] = [.font: font,
+                                                              .foregroundColor: Self.consoleColor(for: group)]
             if row.fileID != nil { attributes[.link] = NSNumber(value: index) }
             content.append(NSAttributedString(string: row.text + "\n", attributes: attributes))
         }
         console.textStorage?.setAttributedString(content)
+    }
+
+    /// Severity colors make warnings and errors scannable without changing
+    /// the message text or the existing filter.
+    private static func consoleColor(for group: String) -> NSColor {
+        switch group {
+        case "error": return .systemRed
+        case "warning": return .systemOrange
+        case "deprecated": return .systemPurple
+        case "echo", "trace": return .secondaryLabelColor
+        default: return .labelColor
+        }
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
