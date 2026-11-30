@@ -147,6 +147,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         if identifier == ToolbarID.standardViews {
             let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 120, height: 28), pullsDown: false)
             popup.addItem(withTitle: "Standard Views")
+            popup.item(at: 0)?.isEnabled = false
             for (index, direction) in ViewportStandardView.allCases.enumerated() {
                 popup.addItem(withTitle: direction.rawValue.capitalized)
                 popup.lastItem?.tag = index
