@@ -84,6 +84,18 @@ private func occurrences(of needle: String, in bytes: Data) -> [Range<Int>] {
     #expect(!syntax.ranges.contains { $0.kind == .error })
 }
 
+/// Names are read from the snapshot's own bytes, so a byte order mark does not shift them.
+@Test @MainActor func classifiesNamesAfterAByteOrderMark() async throws {
+    let bytes = Data("\u{FEFF}module part() { cube(1); }\npart();\n".utf8)
+    let document = SourceDocument(buffer: try SourceBuffer(bytes: bytes))
+    let syntax = try await SyntaxParser().parse(document.snapshot)
+    func kinds(of needle: String) -> [SyntaxKind?] {
+        occurrences(of: needle, in: bytes).map { range in syntax.ranges.first { $0.range == range }?.kind }
+    }
+    #expect(kinds(of: "part") == [.declaration, .call])
+    #expect(kinds(of: "cube") == [.builtinCall])
+}
+
 // MARK: - M4: expression spans and translate-prefix anchors
 
 @MainActor private func parsed(_ source: String) async throws -> (bytes: Data, syntax: SyntaxSnapshot) {
