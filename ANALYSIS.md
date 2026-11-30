@@ -1,7 +1,7 @@
 # Scadretto analysis and backlog
 
 Review dates: 2026-11-30 through 2026-12-01. Baselines reviewed: `8c3ea92`
-(v0.1.1) and `6486668`. At consolidation `origin/main` was `6486668`.
+(v0.1.1) and later main revisions; at consolidation `origin/main` was `9303632`.
 
 This document consolidates the read-only `tmp.md` audits and the implementation
 work that followed them. Completed items are summarized once, then removed
@@ -9,7 +9,7 @@ from the active backlog. Remaining entries include evidence, impact, a
 proposed approach and an acceptance check so an LLM can pick them up directly.
 Duplicate findings are merged rather than repeated.
 
-## Completed in this audit
+## Completed in these audits
 
 - **Binary STL export.** File > Export STL writes the current accepted
   world-space mesh as deterministic little-endian binary STL. It validates the
@@ -62,6 +62,29 @@ GLM reviews passed; the required macOS engine jobs were still queued):
   constellation and comparison are available in a compact toolbar. Toggle
   state stays synchronized with menu actions and across document windows.
   PR #142.
+
+Implemented by later independent reviews:
+
+- **Inspector popup writability.** The property popup follows the same
+  writable flag as the value field. Overlaps PR #151; consolidate when both
+  are open. PR #145.
+- **Frame Selection and orientation gizmo.** View > Frame Selection and a
+  viewport context item frame the selected occurrence through
+  `PreviewGeometry.bounds(of:)`, and a clickable view cube in the viewport
+  corner tracks the camera basis and snaps to a standard view. Merged as
+  PR #150 (`807cd6d`); the overlapping Frame Selection work in PR #147 should
+  be closed or rebased onto it.
+- **Multi-range caret placement.** Replace All and multi-selection typing now
+  leave the caret after the replacement that starts last, through a pure,
+  unit-tested `ScadrettoCore.TextReplacement` helper that counts display line
+  separators correctly. Merged as PR #162 (`90716e9`).
+- **Incremental syntax parsing.** Tree-sitter reuses an edited old tree, and
+  an owning handle releases it on success, failure, cancellation and BOM
+  change. Adds regression tests for small edits and a BOM change. PR #152.
+- **Appearance-matched canvas.** The clear color follows the view's effective
+  appearance, covering the first half of E1. PR #153.
+- **Open Recent.** The hand-built File menu now offers recent documents from
+  `NSDocumentController`, with Clear Menu. PR #157.
 
 A duplicate STL export PR from the third audit was closed after the equivalent
 implementation reached main.
@@ -234,6 +257,44 @@ the same area.
 Acceptance: inspector binding line numbers stay exact for BOM, CRLF and
 Unicode separators, and the refresh no longer scans the prefix.
 
+### A5. P2: iCloud and File Provider dependencies are never materialized
+
+Evidence: `DependencyWatch` stats paths, reads bytes and compares digests, but
+no `ubiquitousItemDownloadingStatusKey`, `startDownloadingUbiquitousItem(at:)`
+or generic File Provider materialization exists in the app. A placeholder
+include makes the worker read an empty or missing file.
+
+Impact: a document whose include lives in iCloud Drive fails to preview until
+the user downloads it elsewhere, although the plan requires automatic
+materialization.
+
+Proposal: before evaluation, check each known dependency's download status,
+start downloads, bound the wait, name the pending file in the status area and
+retry once current. Use a coordinated read that starts materialization for
+non-iCloud placeholders.
+
+Acceptance: opening a document with a not-yet-downloaded iCloud include
+downloads and evaluates without manual steps; a bounded failure names the file
+and offers Retry/Cancel.
+
+### A6. P3: resolved-winner validation and blocked multi-window keystrokes
+
+Evidence: `ResultDecoder` accepts a `LookupRecord.resolvedWinner` that is
+absolute without checking that it resolves to `winner`.
+`ScadrettoDocument.changeText` drops a keystroke made while another window of
+the same document is composing instead of finishing that composition and
+replaying the edit.
+
+Impact: low. The watcher independently resolves symlinks and multi-window
+composition is rare, but both lose information the plan asks to preserve.
+
+Proposal: enforce the resolved-winner invariant or drop the field; replay the
+insertion when its preconditions still hold.
+
+Acceptance: golden protocol tests reject a mismatched resolved winner; a test
+drives typing in one window during composition in another and asserts both edits
+survive with one undo entry each.
+
 ### Investigated and cleared: worker startup and stop races
 
 The initial review suspected three races in `WorkerProcess`: cancellation
@@ -283,6 +344,9 @@ including ranges that crossed the edit boundary; skip the text update when the
 revision is unchanged; use Tree-sitter's incremental parse with an edited old
 tree. Preserve a full repaint for initial load and wholesale replacement, and
 keep the planner's stale-snapshot rejection. Add a large-source benchmark.
+
+Status: PR #152 implements the incremental parse with an owning cached tree;
+the repaint-only-changed-ranges and TextDelta comparisons remain open.
 
 Acceptance: editing in a 1 MB source keeps main-thread syntax painting within
 the typing budget, and multiline comments/strings retain correct colors after
@@ -532,6 +596,23 @@ the existing layout manager.
 
 Acceptance: folding and multi-cursor preserve the transaction and undo model.
 
+### C12. P3: no Open Recent menu
+
+Evidence: the app builds its File menu in code, so `NSDocumentController`’s
+recent-document list is never surfaced.
+
+Impact: a familiar way to return to recent work is missing; the user must
+remember paths or use Finder.
+
+Proposal: populate a submenu from `recentDocumentURLs` when the File menu
+opens, open through `openDocument(withContentsOf:display:)`, and offer Clear
+Menu.
+
+Status: PR #157 implements this and is open.
+
+Acceptance: opening a recent file creates the usual document with independent
+state; the empty state is visible and Clear Menu empties the list.
+
 ## D. Interaction, information architecture and accessibility
 
 ### D1. P2: the default three-pane layout is cramped on common laptop widths
@@ -577,10 +658,9 @@ bounds per instance.
 Impact: after selecting a small feature in a large model the user must orbit and
 zoom by hand.
 
-Proposal: add Model > Focus Selection, using the selected instance's extents.
-Implemented in PR #164 (`codex/frame-selection`) and `feature/frame-selection`.
-The command is disabled when nothing is selected rather than falling back to
-the whole scene; that is a deliberate alternative to the fallback below.
+Update: implemented as View > Frame Selection (⌥⌘0) and a viewport context
+command in PR #150, using the selected instance's extents and falling back to
+the whole scene. The third audit's Reveal in Model (PR #141) builds on it.
 
 Acceptance: the selected instance fills the view without changing projection;
 an empty selection falls back to the whole scene.
@@ -676,6 +756,9 @@ Proposal: add an appearance setting (Automatic / Dark / Light) or observe
 overlay plates from it. Consolidate the repeated brass/mint/ink literals into
 one semantic palette.
 
+Status: PR #153 observes `viewDidChangeEffectiveAppearance` for the clear
+color only; base color, grid and overlay palettes remain hard-coded.
+
 Acceptance: all states meet contrast requirements in light and dark
 appearance; selection remains visible without relying on color alone.
 
@@ -704,9 +787,8 @@ landed as PR #160.
 Impact: users lose spatial context when orbiting and cannot quickly recover a
 known view.
 
-Proposal: add a clickable orientation gizmo tied to the existing standard
-views. A concurrent branch (`codex/viewport-gizmo-frame-selection`) may already
-be implementing this; check before starting.
+Update: the clickable orientation gizmo landed in PR #150; the ground grid
+landed as PR #160.
 
 Acceptance: the grid remains stable under pan/zoom, respects model units and
 does not z-fight; the gizmo is keyboard accessible and hides in 2D/empty views
@@ -1076,13 +1158,173 @@ assertion was strengthened but remains supplemental to camera math tests; the
 non-main-file navigation comment was rejected because dependency files open
 as their own document and are the main file of that evaluation.
 
-## J. Fourth-audit additions
+## J. Fourth audit additions (2026-11-30)
 
-These are the findings from the fourth read-only audit (`tmp.md`, worktree
-`unusual-puma`) that are not already covered above. The accompanying map
-accounts for every fourth-audit ID without duplicating active entries.
+Two concurrent fourth audits of the same `8c3ea92` baseline were completed
+after the three audits above. They confirm A-I and add the findings below,
+which were not already recorded. Overlaps are named rather than repeated.
+J1-J10 come from the first audit; J11-J18 come from the second (worktree
+`unusual-puma`).
 
-### J1. P1: hexadecimal text in a dimension field is silently accepted
+### J1. P2: a viewport pick with no editable property steals keyboard focus
+
+Evidence: `selectFeature` calls `refreshInspector(highlight: true)`. When the
+occurrence has no usable property, `refreshInspector` reaches
+`App/ScadrettoDocument.swift:750` and calls `reveal`, which ends in
+`SourceWindowController.reveal` making the editor first responder. The plan
+requires a viewport pick to highlight without taking focus unless Reveal in
+Source was invoked.
+
+Impact: clicking a surface with no numeric property moves focus to the text
+view, breaking the viewport keyboard path (Space compare, constellation arrow
+keys) until the user clicks the viewport again.
+
+Proposal: use `highlightSource` for the no-property path and leave focus alone.
+
+Acceptance: a UI test clicks a non-editable surface and asserts the viewport is
+still first responder.
+
+### J2. P2: `reveal` drops non-source dependency kinds
+
+Evidence: `ScadrettoDocument.reveal(file:span:in:)`
+(`App/ScadrettoDocument.swift:1468`) opens only `.include` and `.use` files.
+Diagnostics and console links into `.import`, `.surface`, `.dxf` or `.font`
+files are silently dropped. The third audit rejected the broader version of
+this comment because include and use files open as their own document; the
+asset kinds remain unhandled.
+
+Impact: a diagnostic in an imported asset cannot be navigated to at all.
+
+Proposal: open the asset in a read-only viewer or explain that Scadretto cannot
+edit it; never silently do nothing.
+
+Acceptance: every diagnostic with a file ID offers a visible action and a
+reason when it cannot open the file.
+
+### J3. P2: error manifests must still carry exactly one main file
+
+Evidence: `EngineResultDecoder.decodeTables` always requires `mainFiles == 1`
+(`EngineResultDecoder.swift:330`). The golden error manifest includes the main
+file, so this holds today, but a worker that fails before describing the main
+file would have its `modelError` turned into a decode failure.
+
+Impact: a legitimate model error could surface as a protocol or decode error.
+
+Proposal: apply the main-file identity check only for `status == .ok`; for an
+error manifest, validate the main file when it is present. Add a golden error
+job without a main file.
+
+Acceptance: a worker error before the main file is described still reaches the
+user as a model error, not a decoder failure.
+
+### J4. P2: untitled worker workspaces accumulate
+
+Evidence: `WorkerJobStore.makeUntitledWorkspace` (`WorkerRuntime.swift:108`)
+creates `untitled-<documentID>` and never removes it. The session directory is
+removed on deinit, so this is bounded by the session, but a long-lived app with
+many untitled documents leaves directories under
+`Caches/ch.lkmc.Scadretto/sessions`.
+
+Impact: unbounded cache growth in the worst case; no functional defect.
+
+Proposal: remove the workspace when the document closes, or cap and prune old
+untitled directories at session start.
+
+Acceptance: opening and closing many untitled documents does not grow the cache
+without bound.
+
+### J5. P2: undo and redo do not update AppKit's change count
+
+Evidence: `ScadrettoDocument.commit` calls `record(.changeDone)` only when
+neither undoing nor redoing (`ScadrettoDocument.swift:602`). The document
+overrides `isDocumentEdited` and `hasUnautosavedChanges`, so close, quit and
+autosave behave, but AppKit's own change count and any menu item relying on
+`super.validateUserInterfaceItem` can disagree.
+
+Impact: saved and edited state can be reported inconsistently to AppKit.
+
+Proposal: record the change on undo and redo too, or assert that every consumer
+uses the overrides, and add a UI test for the Save menu state after undo.
+
+Acceptance: the Save menu and the window edited indicator agree after undo and
+redo.
+
+### J6. P2: inspector choices and plans are rebuilt on every preview update
+
+Evidence: `refreshInspector` calls `PropertyChoice.choices(on:among:)` and
+`showProperty` re-plans the edit on every accepted result
+(`ScadrettoDocument.swift:834`). The result is small for typical scenes, but a
+large scene with many instances makes the choice walk and the affected-set scan
+O(n) per update.
+
+Impact: inspector refresh cost grows with scene size even when the selection is
+unchanged.
+
+Proposal: cache the choice list per (selection path, scene identity) and
+invalidate it on selection or scene change.
+
+Acceptance: reevaluating a 10k-instance scene with an unchanged selection keeps
+inspector refresh within the typing budget.
+
+### J7. P2: pane visibility toggles, local axes and keyboard zoom/pan
+
+Evidence: the View menu has no editor/inspector/outline toggles, the viewport
+draws only world axes, and there are no keyboard zoom or pan commands.
+
+Impact: the three-pane layout cannot be adapted to a small screen or a focused
+task; the selected occurrence's own frame is never shown; a keyboard-only user
+cannot zoom or pan without a gesture.
+
+Proposal: add pane visibility commands that persist per window, a local-axes
+toggle for the selected occurrence, and zoom in/out plus pan commands. I6 covers
+the adaptive sidebar; this adds the commands it needs.
+
+Acceptance: pane state persists without overlapping controls; local axes and
+the zoom/pan commands are reachable by keyboard and hide in 2D or empty views.
+
+### J8. P2: no document Duplicate command or inspector stepper
+
+Evidence: File has Save As but no Duplicate, and `DiameterInspector` commits
+only on Return.
+
+Impact: common document and numeric-entry workflows need extra steps.
+
+Proposal: add File > Duplicate (`NSDocument.duplicate()`) and a small stepper
+with an arrow-key nudge bound to the snap increment.
+
+Acceptance: Duplicate creates an independent document with its own undo stack;
+stepper changes are one undo entry and respect the property constraint.
+
+### J9. P3: the ruler is fixed-width and the status has no cursor position
+
+Evidence: `LineRuler.ruleThickness` is a fixed 54 pt
+(`SourceWindowController.swift:699`), and the source status alternates between
+the encoding and a syntax-error count (`SourceWindowController.swift:607`).
+
+Impact: five-digit line numbers can clip, and there is no line/column readout.
+
+Proposal: size the ruler to the largest visible line, and add `Ln X, Col Y` to
+the status. This complements D7's richer readout and I4's gutter markers.
+
+Acceptance: cursor position updates on caret movement; large line numbers stay
+inside the ruler.
+
+### J10. P3: disabled inspector controls do not explain themselves
+
+Evidence: every disabled property already has a reason string in
+`DiameterInspection.detail`, but the control itself carries no tooltip or
+symbol indicating that a reason exists.
+
+Impact: users discover the reason only by reading the detail line, and the
+`dragBlocker` explanations are easy to miss.
+
+Proposal: add a small info button or tooltip to a disabled field that reveals
+the reason, and pair color with a glyph.
+
+Acceptance: VoiceOver reads the reason for a disabled control without leaving
+the inspector.
+
+### J11. P1: hexadecimal text in a dimension field is silently accepted
 
 Evidence: `PropertyEntry.value(of:)` used Swift's `Double`, which parses
 `0x10` as `16`. A user typing a hex literal into a diameter field would commit
@@ -1097,7 +1339,7 @@ Proposal: refuse `0x` forms before parsing. Implemented in PR #166
 Acceptance: `0x10`, `-0x10` and `0x1.8p0` are refused; decimal, exponent and
 locale decimal separators still parse.
 
-### J2. P2: File > Open Recent is missing
+### J12. P2: File > Open Recent is missing
 
 Evidence: the File menu had New, Open, New Window, Close, Save, Save As and
 Revert. `NSDocumentController` maintains a recent-document list, but no menu
@@ -1112,7 +1354,7 @@ Proposal: add an Open Recent submenu populated on open from
 Acceptance: opening a file makes it appear in Open Recent; Clear Menu empties
 it; the list updates without a restart.
 
-### J3. P3: ComparisonCutOverlay hit-testing converts an already-local point
+### J13. P3: ComparisonCutOverlay hit-testing converts an already-local point
 
 Evidence: `ComparisonCutOverlay.hitTest` does `convert(point, from: superview)`,
 but AppKit passes `hitTest(_:)` a point in the receiver's local coordinates.
@@ -1127,7 +1369,7 @@ contract before changing it.
 Acceptance: a hit test on the divider's edge returns the overlay even when the
 overlay is inset from its superview.
 
-### J4. P3: the engine pending queue limit is global
+### J14. P3: the engine pending queue limit is global
 
 Evidence: `EngineClient.pendingLimit = 32` counts requests across all open
 documents (`EngineClient.swift`).
@@ -1141,7 +1383,7 @@ bound or a larger global bound.
 
 Acceptance: 33 rapid edits across documents do not fail with a full queue.
 
-### J5. P3: SourceBuffer display text is lossy for U+2028/U+2029
+### J15. P3: SourceBuffer display text is lossy for U+2028/U+2029
 
 Evidence: `SourceBuffer.displayText` maps those separators to LF. The byte
 table keeps edits correct, but `TextDelta.between` compares display strings.
@@ -1155,7 +1397,7 @@ the input system can produce one.
 
 Acceptance: no typed, pasted or dropped U+2028/U+2029 reaches the source.
 
-### J6. P3: picking tolerance is scene-scale dependent
+### J16. P3: picking tolerance is scene-scale dependent
 
 Evidence: `ViewportPicker` uses `sceneDiagonal * 1e-8`, clamped to
 `[1e-9, 1e-5]` (`ViewportPicking.swift`).
@@ -1169,7 +1411,7 @@ tolerance in the worker protocol.
 Acceptance: a 1e-4-scale part picks its own wall; two walls 4e-9 apart remain
 distinct at the plate scale.
 
-### J7. P3: constellation markers recompute every drag frame
+### J17. P3: constellation markers recompute every drag frame
 
 Evidence: `SourceWindowController.updateConstellation` is triggered by
 `onOverlayGeometryChange` on every handle-drag frame. The marker set depends on
@@ -1183,7 +1425,7 @@ selected marker while dragging.
 Acceptance: dragging a shared diameter on the 100-cutter fixture does not
 rebuild the marker set per frame.
 
-### J8. P3: console messages have no severity color
+### J18. P3: console messages have no severity color
 
 Evidence: `PreviewSidebar.rebuildConsole` draws every row in `labelColor`.
 
@@ -1191,32 +1433,66 @@ Impact: warnings and errors are hard to scan in a long console.
 
 Proposal: map error, warning, deprecated, echo and trace groups to system
 colors, keeping the text and filter unchanged. Branch
-`codex/console-severity-colors` (blocked on main's current build breakage at
-`6486668`).
+`codex/console-severity-colors`.
 
 Acceptance: severity is distinguishable without relying on text alone.
 
-## Fourth-audit consolidation map
+## Fourth-audit consolidation maps
 
-| Fourth-audit IDs | Disposition |
+The two concurrent fourth audits produced separate `tmp.md` records. Each table
+accounts for one without duplicating active entries.
+
+### Fourth audit A (baseline `8c3ea92`)
+
+| Original IDs | Disposition |
 |---|---|
-| B1 hex entry | New J1; PR #166. |
-| B2 comparison hitTest | New J3. |
+| B1, B3 | Implemented as PR #162, multi-range caret. |
+| B2 | New J1, focus steal on a pick without a property. |
+| B4 | New J2, asset-kind reveal. |
+| B5 | New J3, error-manifest main file. |
+| B6 | New J4, untitled workspace leak. |
+| B7 | New J5, undo/redo change count. |
+| B8 | Existing A4 and B1, line-number and whole-document recompute. |
+| P1, P2, P3, P4, P6 | Existing B1, B5, B2, B2, B6. |
+| P5 | New J6, inspector choice caching. |
+| F1 | Implemented as PR #150, Frame Selection; existing D3. |
+| F2, F4 | New J7, pane toggles and local axes. |
+| F3 | PR #141, Reveal in Model. |
+| F5, F6, F7 | Existing C9, I4, B5. |
+| F8 | New J7, keyboard zoom/pan. |
+| F9 | New J5, Save menu state. |
+| F10, F11, F20 | Done: STL export, empty states (PR #139), grid (PR #160). |
+| F12, F13 | New J8, Duplicate and stepper. |
+| F14, F15, F16, F17, F18 | Existing F6, F5, F3, C11, C10. |
+| F19, F21 | Done: model statistics (PR #165), appearance (E1). |
+| V1, V2, V8 | Done: icon (PR #140), toolbar (PR #142), gizmo (PR #150). |
+| V3, V5, V6 | Existing E1, E4, I6. |
+| V4, V7 | New J9, status cursor and ruler width. |
+| V9 | Existing E3. |
+| Delight ideas 1-15 | Existing F1-F12, I6-I8, D5 and new J1, J8, J9. |
+| I1-I10 candidates | I3 and I5 implemented (PR #150, #162); the rest map to the entries above. |
+
+### Fourth audit B (worktree `unusual-puma`)
+
+| Original IDs | Disposition |
+|---|---|
+| B1 hex entry | New J11; PR #166. |
+| B2 comparison hitTest | New J13. |
 | B3 worker stop race | Cleared under "worker startup and stop races". |
-| B4 global pending limit | New J4. |
-| B5 picking tolerance | New J6. |
+| B4 global pending limit | New J14. |
+| B5 picking tolerance | New J16. |
 | B6 mesh upload drops bad triangles | Existing B2; decoder already validates. |
-| B7 lossy display text | New J5. |
+| B7 lossy display text | New J15. |
 | B8 failed-scene outline | Cleared under "error-scene outline". |
 | P1/P2 overlay allocation | Existing B4. |
-| P3 constellation recompute | New J7. |
+| P3 constellation recompute | New J17. |
 | F1 app icon | Completed app-icon work. |
-| F2 Open Recent | New J2; PR #159 and `feature/open-recent`. |
-| F3 Frame Selection | Existing D3; PR #164 and `feature/frame-selection`. |
+| F2 Open Recent | New J12; PR #159 and `feature/open-recent`. |
+| F3 Frame Selection | Existing D3; implemented in PR #150; concurrent PR #164. |
 | F4 toolbar, F5 welcome, F6 help, F7 editor preferences, F8 diagnostic gutter, F9 quick open, F10 menu extras, F11 path display, F12 outline virtualization | Existing D2, D4, I9, editor-conveniences, I4, C10, I6 and B5. |
 | V4 axes default, V7 appearance, V8 shading | Existing E1, E2 and E3. |
 | V5 gutter and wrapping | Existing I6 and editor-conveniences. |
-| V6 console severity color | New J8. |
+| V6 console severity color | New J18. |
 | U1 hover readout | Existing F8. |
 | U3 instrument discoverability | Existing D2. |
 | U4 split status | Existing D7. |
@@ -1234,9 +1510,10 @@ Acceptance: severity is distinguishable without relying on text alone.
 4. B2/B3/B4/B5/G1: profile large meshes, ghosts, overlays and outlines, then
    optimize the measured bottlenecks before adding caches.
 5. E1/E2/E3/I7: improve appearance, depth cues, spatial orientation and
-   dependency navigation while
-   protecting frame pacing.
-6. C4/C5/C6, I5/I8/I9 and the remaining P3 ideas: pursue as separately designed
+   dependency navigation while protecting frame pacing.
+6. J1/J3/J4/J5/J6: close the fourth audit's correctness and inspector-state
+   findings, which are small and self-contained.
+7. C4/C5/C6, I5/I8/I9 and the remaining P3 ideas: pursue as separately designed
    projects.
 
 Keep each implementation in a focused pull request with regression coverage.
