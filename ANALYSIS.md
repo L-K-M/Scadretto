@@ -3,12 +3,11 @@
 Review dates: 2026-11-30 and 2026-12-01. Baseline reviewed: `8c3ea92` (v0.1.1).
 At consolidation `origin/main` was `0a11b39`.
 
-This document consolidates two independent read-only audits (the `tmp.md`
-records) and the implementation work that followed them. Completed items are
-summarized once, then removed from the active backlog. Remaining entries
-include evidence, impact, a proposed approach and an acceptance check so an
-LLM can pick them up directly. Duplicate findings from the two audits are
-merged, and neither audit's branches or pull requests were used as a source.
+This document consolidates the read-only `tmp.md` audits and the implementation
+work that followed them. Completed items are summarized once, then removed
+from the active backlog. Remaining entries include evidence, impact, a
+proposed approach and an acceptance check so an LLM can pick them up directly.
+Duplicate findings are merged rather than repeated.
 
 ## Completed in this audit
 
@@ -44,6 +43,28 @@ checks were still queued on the shared runners):
 - **Viewport reference grid.** View > Show Grid draws a depth-tested decimal
   grid on the model's base plane. The pure geometry builder is unit-tested.
   PR #160.
+
+Implemented by the third audit, open at consolidation (repository checks and
+GLM reviews passed; the required macOS engine jobs were still queued):
+
+- **Inspector cancellation.** Escape restores both the active field editor and
+  the accepted property value, ends editing without a source mutation and
+  leaves undo depth unchanged. The third-bore keyboard workflow covers two
+  consecutive cancellations. PR #138.
+- **Empty viewport states.** First launch, evaluation, valid empty results and
+  failures now have a purposeful viewport card. Empty outlines no longer show
+  a phantom group row, and Open Example is available directly from the empty
+  model. PR #139.
+- **Source/model navigation.** Reveal in Model resolves the module call under
+  the caret to its executed occurrence, offers the existing chooser for
+  repeated calls, and Frame Selection fits the selected operand. PR #141.
+- **Native viewport toolbar.** Frame, standard views, projection, edges, axes,
+  constellation and comparison are available in a compact toolbar. Toggle
+  state stays synchronized with menu actions and across document windows.
+  PR #142.
+
+A duplicate STL export PR from the third audit was closed after the equivalent
+implementation reached main.
 
 Deferred review suggestions: the final icon reviews suggested a larger
 transparent macOS icon margin and clearer wording about local renderer version
@@ -112,6 +133,15 @@ Implementation verification added during the audits:
   scripts.
 - `Scripts/verify-engine` passed locally against the pinned worker and
   reference runtime.
+- The full package suite passed again on the consolidated baseline, including
+  the live-worker matrix and the STL tests added on main.
+- Focused native UI tests passed for inspector cancellation, empty-state
+  onboarding, source-to-model framing, toolbar/menu synchronization and STL
+  export. The final inspector test passed after the last review assertion.
+- All four third-audit implementation branches were rebased onto the
+  then-current main and rebuilt successfully. Pinned-engine verification was
+  rerun locally after consolidation; the plate symmetric difference remained
+  `0.000176826853`.
 - The second audit added package tests for `SourceBuffer.lineCount` /
   `lineRange(atLine:)` (plain, trailing-newline, empty, BOM/CRLF and Unicode
   separators) and for the grid geometry builder (coverage, base plane, decimal
@@ -869,20 +899,197 @@ selection and the disabled inspector popup.
 Acceptance: the UI suite passes on the merged revision and fails when the
 behavior regresses.
 
+## I. Additional consolidated backlog
+
+These entries preserve the unique findings from the third audit. Findings
+already covered above are referenced instead of duplicated.
+
+### I1. P1: queue conflict presentation instead of dropping it
+
+Evidence: `ScadrettoDocument.present` returns early when a sheet is already
+attached or no window is available. Activation triggers a disk check but does
+not guarantee that an already-known conflict is presented again.
+
+Impact: a conflict discovered during another sheet can remain internally
+pending without a visible decision, which is risky for an autosaving editor.
+The exact race still needs a controlled reproduction.
+
+Proposal: separate conflict state from sheet presentation. Keep one pending
+presentation per window and show it after the current sheet closes, on
+activation or when a new window opens. Bind overwrite approval to the
+reviewed bytes as today.
+
+Acceptance: a conflict raised during a modal sheet appears exactly once after
+dismissal; closing and reopening a window never hides it; a second external
+write requires a fresh decision.
+
+### I2. P1: add OpenSCAD and document-symbol completion
+
+Evidence: the editor has syntax coloring and find/replace but no completion.
+Users must remember builtin signatures, module arguments and special
+variables. C8 covers source navigation; this entry covers inline completion.
+
+Proposal: add a native completion path with builtin signatures, document
+variables/modules and dependency symbols. Preserve plain-text storage, IME
+composition and CRLF behavior. Completion must never replace a larger source
+span than the token being completed.
+
+Acceptance: accepting a completion is one undoable edit; dismissing it leaves
+bytes unchanged; composition and byte-fidelity fixtures still pass.
+
+### I3. P2: add a conservative formatting and lint action
+
+Evidence: there is no formatter or lint command. C9 covers auto-indent; this
+entry covers an explicit whole-document action.
+
+Proposal: add a whitespace-only formatter and a separate structural linter.
+Always show a diff and require confirmation. Never format implicitly on save.
+
+Acceptance: Cancel changes no bytes; comments, strings and line endings
+survive accepted formatting; lint remains clearly separate from evaluator
+diagnostics.
+
+### I4. P2: complete the diagnostic and worker-failure experience
+
+Evidence: diagnostics live in a one-line popup, and worker logs are shown in
+a raw modal alert truncated to 4,096 characters. This extends D6.
+
+Proposal: add severity markers in the source ruler, previous/next diagnostic
+shortcuts and a compact banner. Add a structured worker-failure view with a
+plain-language summary, likely cause, Retry, Copy Log and Settings actions.
+
+Acceptance: every diagnostic is keyboard reachable with file and location;
+stale diagnostics are labeled; a worker failure never blocks source editing
+and its raw log remains secondary.
+
+### I5. P3: add explicit unit-aware property entry
+
+Evidence: property fields accept bare model-unit numbers, while makers commonly
+think in millimetres or inches.
+
+Proposal: keep model units canonical. If units are introduced, make the
+document convention and conversion explicit and continue writing plain
+model-unit literals unless the user chooses otherwise.
+
+Acceptance: no hidden conversion changes existing files; the inspector always
+names the unit; comma-decimal input remains correct.
+
+### I6. P2: make the sidebar adaptive and fix editor scrolling
+
+Evidence: the right sidebar permanently splits Instances and Console, with the
+empty console taking substantial space. The source pane also shows a horizontal
+scroller for short files because its document width is unbounded. This extends
+D1 rather than creating a second layout backlog.
+
+Proposal: use contextual Inspector, Instances and Console tabs or collapsible
+sections with remembered heights. Add the focus mode described in D1. Use an
+overlay horizontal scroller and size the text container to the visible width
+until a long line requires scrolling.
+
+Acceptance: the plate remains usable at 1280 x 800 and at the 780-point
+minimum window width; short files show no horizontal scroller; long lines
+scroll correctly; pane state survives reopen.
+
+### I7. P2: add dependency and asset navigation, and explain 2D results
+
+Evidence: diagnostics can open dependencies, but there is no project file
+table. A valid top-level 2D result receives an unsupported diagnostic without
+a useful viewport explanation.
+
+Proposal: show resolved includes, imports, fonts and unresolved paths in a
+Files section with kind, location and state, reusing the evaluation file
+table. Give unsupported 2D a purposeful state card with its source range and
+a clear statement that 3D write-back is unavailable.
+
+Acceptance: dependency replacement updates the list and preview; unresolved
+paths name the searched roots; 2D source stays editable and never gains a 3D
+handle.
+
+### I8. P3: extend the product's distinctive instruments
+
+Evidence: the caliper, constellation and comparison cut already provide a
+strong interaction identity. F1, F4 and F7 cover the relationship lens,
+revision timeline and binding trace.
+
+Proposal: explore four bounded additions: a Recipe Lens card that explains
+one selected feature's source chain; a one-line impact preview before shared
+edits; a curated example gallery where each file teaches one interaction; and
+session-only measurement receipts that expire when their binding disappears.
+
+Acceptance: each instrument explains one feature in under five seconds, stays
+quiet by default, is keyboard accessible and never introduces hidden saved
+document state.
+
+### I9. P2: split user documentation from contributor documentation
+
+Evidence: the README still calls the app a developer app and directs users
+into the implementation plan, while the repository now contains a polished
+packaged release.
+
+Proposal: write a user guide covering gestures, editing scopes, units,
+dependencies, export and recovery. Keep architecture, worker protocol and
+release checks in the contributor documentation.
+
+Acceptance: a new user can complete the example workflow without reading the
+implementation plan; contributor commands remain discoverable.
+
+## Third-audit consolidation map
+
+The third audit's original `tmp.md` remains in Git history. This table accounts
+for every finding without duplicating active entries.
+
+| Original IDs | Disposition |
+|---|---|
+| A1 | Existing A2, last-good preview state. |
+| A2, A3, A5, A6, D3 | PRs #141, #138 and #139, pending merge. |
+| A4 | New I1; reproduce the sheet race before changing conflict state. |
+| B1 | Existing B1, incremental source mirroring and parsing. |
+| B2 | Existing B1 and B5, syntax and outline work. |
+| B3, B4, B5 | Existing G1, B6 and B2, measurement before caching or reuse. |
+| C1 | New I2, completion. |
+| C2 | Existing C8, source symbols. |
+| C3 | New I3, explicit formatting. |
+| C4 | Existing D6 and new I4, diagnostic navigation. |
+| C5 | New I5, explicit units. |
+| C6 | Existing F3, parameter overview and playground. |
+| D1 | PR #142, pending merge. |
+| D2, D9 | Existing D1 and new I6, adaptive layout and focus mode. |
+| D4 | Completed app-icon work recorded above. |
+| D5, D6, D8 | Existing E2, E3 and E4, shading, gizmo and typography. |
+| D7 | New I6, horizontal editor scrolling. |
+| E1 | Completed STL export recorded above; duplicate PR closed. |
+| E2 | Existing C7, Quick Look. |
+| E3, E5 | New I7, dependency navigation and 2D explanation. |
+| E4 | Existing B5, large-outline navigation. |
+| E6 | Existing C5, coordinated dependency editing. |
+| E7 | Existing F4, revision timeline. |
+| F1 | Existing F1, F7 and new I8, relationship and Recipe Lens. |
+| F2, F3, F4, F5 | New I8 and existing F4, impact preview, gallery, receipts and timeline. |
+| G1 | Existing D8 and G2, native hardware gates. |
+| G2 | Existing G3, visual regression coverage. |
+| G3 | New I4, worker-failure user experience. |
+| G4 | New I9, documentation split. |
+
+Review suggestions not carried into the backlog: the screenshot-only framing
+assertion was strengthened but remains supplemental to camera math tests; the
+non-main-file navigation comment was rejected because dependency files open
+as their own document and are the main file of that evaluation.
+
 ## H. Recommended implementation sequence
 
-1. D1/D4/D2: improve the default layout, empty state and view-command
-   discoverability, first checking whether concurrent work has already landed
-   any of these pieces.
-2. A1/A3/B1/G1: measure and bound large-source behavior, descendant cleanup and
+1. I1/I2/I4: close conflict presentation, completion and diagnostic/failure
+   recovery before adding more surface area.
+2. I3/I6/C1/C8/C9/C10: improve formatting, adaptive layout, scrolling and the
+   remaining editor commands while preserving byte fidelity and IME behavior.
+3. A1/A3/B1/G1: measure and bound large-source behavior, descendant cleanup and
    main-thread syntax painting.
-3. B2/B3/B4/B5/G1: profile large meshes, ghosts, overlays and outlines, then
+4. B2/B3/B4/B5/G1: profile large meshes, ghosts, overlays and outlines, then
    optimize the measured bottlenecks before adding caches.
-4. E1/E2/E3: improve appearance, depth cues and spatial orientation while
+5. E1/E2/E3/I7: improve appearance, depth cues, spatial orientation and
+   dependency navigation while
    protecting frame pacing.
-5. C1/C8/C9/C10 and the remaining P2 workflows: line commands, symbol
-   navigator, auto-indent and the command palette.
-6. C4/C5/C6 and the remaining P3 ideas: pursue as separately designed projects.
+6. C4/C5/C6, I5/I8/I9 and the remaining P3 ideas: pursue as separately designed
+   projects.
 
 Keep each implementation in a focused pull request with regression coverage.
 Do not fold larger items into an unfocused overhaul.
