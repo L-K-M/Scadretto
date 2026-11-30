@@ -1,6 +1,7 @@
 import AppKit
 import ScadrettoEngineClient
 import ScadrettoViewport
+import UniformTypeIdentifiers
 
 @main
 @MainActor
@@ -8,6 +9,7 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
     private(set) var engineClient: EngineClient?
     private(set) var engineStartupError: String?
     private var settingsWindow: PreviewSettingsWindowController?
+    private var shortcutsWindow: KeyboardShortcutsController?
 
     static func main() {
         let application = NSApplication.shared
@@ -72,6 +74,12 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         controller.showWindow(sender)
     }
 
+    @objc private func showKeyboardShortcuts(_ sender: Any?) {
+        let controller = shortcutsWindow ?? KeyboardShortcutsController()
+        shortcutsWindow = controller
+        controller.showWindow(sender)
+    }
+
     private func makeMainMenu() -> NSMenu {
         let menu = NSMenu()
         let app = addMenu("Scadretto", to: menu)
@@ -102,6 +110,8 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         saveAs.keyEquivalentModifierMask = [.command, .shift]
         file.addItem(withTitle: "Revert to Saved", action: #selector(ScadrettoDocument.revertToLastSaved(_:)),
                      keyEquivalent: "")
+        file.addItem(.separator())
+        file.addItem(withTitle: "Export STL…", action: #selector(ScadrettoDocument.exportSTL(_:)), keyEquivalent: "")
 
         let edit = addMenu("Edit", to: menu)
         edit.addItem(withTitle: "Undo", action: #selector(ScadrettoDocument.undoSource(_:)), keyEquivalent: "z")
@@ -168,6 +178,8 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
 
         let help = addMenu("Help", to: menu)
         help.addItem(withTitle: "Open Example", action: #selector(openExample(_:)), keyEquivalent: "").target = self
+        help.addItem(.separator())
+        help.addItem(withTitle: "Keyboard Shortcuts", action: #selector(showKeyboardShortcuts(_:)), keyEquivalent: "").target = self
         NSApp.helpMenu = help
         return menu
     }
