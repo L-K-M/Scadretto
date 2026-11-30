@@ -36,8 +36,9 @@ Duplicate findings are merged rather than repeated.
   selected occurrence while preserving projection. PR #150, merged as
   `807cd6d`.
 - **Model statistics.** Model > Model Statistics reports bounds, triangle
-  count, volume and related accepted-scene measurements. PR #165, merged as
-  `f7f1dd8`.
+  count, volume and related accepted-scene measurements. The measures are
+  prepared off the main actor with the preview geometry. PR #165, merged as
+  `f7f1dd8`; off-main preparation follow-up PR #171, merged as `52dd7ff`.
 
 Implemented by the second audit, open at consolidation (GLM review clean; CI
 checks were still queued on the shared runners):
