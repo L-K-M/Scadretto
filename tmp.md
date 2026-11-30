@@ -51,45 +51,7 @@ user will hit it; each entry states its evidence and remaining uncertainty.
 
 ## A. Correctness and robustness
 
-### A1. P1: cancellation can be lost during worker startup
-
-Evidence: `WorkerProcess.run` checks `stopReason` only before configuring and
-launching the process (`WorkerProcess.swift:92`, `WorkerProcess.swift:120`).
-`requestStop` records the reason but returns immediately when `live` is false
-(`WorkerProcess.swift:145`). A cancel or supersede arriving after the first
-check but before `process.run()` can therefore launch a worker that runs until
-its normal timeout instead of stopping promptly.
-
-Impact: rapid typing, closing a window or quitting during the small launch
-window can leave avoidable CPU use and delay shutdown. This is a narrow race,
-not a reproduced user-facing failure.
-
-Proposal: recheck cancellation immediately before launch and again immediately
-after a successful launch; if a stop was requested, terminate and escalate
-using the existing path. Keep the stop reason authoritative.
-
-Acceptance: a deterministic startup-handoff regression test proves that a stop
-requested before launch prevents execution, and a stress test proves that stops
-during launch settle promptly with the requested reason and no orphan process.
-
-### A2. P2: process exit has an unwatched continuation window
-
-Evidence: the termination handler calls `didExit`, which resumes `waiter` only
-if one exists (`WorkerProcess.swift:138`, `WorkerProcess.swift:163`). `run`
-installs that waiter after `process.run()`. A worker that exits immediately can
-in principle finish before the continuation is installed.
-
-Impact: a preview could remain suspended indefinitely. Foundation scheduling
-makes the window small, and no failure was reproduced.
-
-Proposal: retain the exit result independently of waiter installation, then
-deliver it to a newly installed waiter or resume immediately. Add an
-immediate-exit stress test.
-
-Acceptance: repeated launches of a worker that exits at once always settle;
-signal status and logs remain correct.
-
-### A3. P2: long-lived descendants can hold the log pipe open
+### A1. P2: long-lived descendants can hold the log pipe open
 
 Evidence: `WorkerLog.read` drains stdout/stderr until EOF, while the timeout
 monitor ends when the direct worker exits (`WorkerProcess.swift:58`,
@@ -106,7 +68,7 @@ the direct child exits. Preserve complete logs for the normal case.
 Acceptance: a test worker that spawns a pipe-holding descendant cannot block
 evaluation cleanup beyond the configured bound.
 
-### A4. P2: error status does not distinguish stale geometry from no geometry
+### A2. P2: error status does not distinguish stale geometry from no geometry
 well enough in every transition
 
 Evidence: `PreviewWorkspace.update` sets `self.result = nil` and
@@ -126,7 +88,7 @@ Acceptance: syntax error, worker crash, cancellation and dependency changes all
 leave an explicitly labeled last-good scene; clicking it cannot create a stale
 write-back.
 
-### A5. P2: source size is bounded for workers but not for editor allocations
+### A3. P2: source size is bounded for workers but not for editor allocations
 
 Evidence: `EngineClient.evaluate` rejects source over 16 MB
 (`EngineClient.swift:82`), while `SourceBuffer.init` builds a boundary record for
@@ -141,6 +103,16 @@ incremental indexing or reject them at open with an actionable size limit.
 
 Acceptance: documented limits match actual behavior; opening a file over the
 limit never crashes or appears to hang.
+
+### Investigated and cleared: startup cancellation and immediate exit
+
+The initial review suspected two races in `WorkerProcess`: cancellation between
+the stop check and `process.run()`, and process exit before `run` installs its
+continuation. Both are prevented by actor isolation. `run` has no suspension
+between its initial check and the synchronous `withCheckedContinuation` closure,
+so `requestStop` and `didExit` cannot interleave in those windows. No extra
+locking or redundant stop checks are warranted. Immediate-exit and cancellation
+tests remain useful as ordinary regression coverage.
 
 ## B. Performance and scalability
 
@@ -588,8 +560,8 @@ rendering, display scale and theme differences are handled explicitly.
 
 1. C1/E1: deliver STL export and the missing app icon. These close the largest
    everyday product gaps with bounded risk.
-2. A1/A2: harden worker startup and exit handling with focused regression and
-   stress coverage.
+2. A1/A3: bound descendant/log cleanup and establish explicit large-source
+   limits after measurement.
 3. D1/D4/D2: improve the default layout, empty state and view-command
    discoverability.
 4. B1/B2/G1: measure and optimize large-source/large-mesh behavior before adding
