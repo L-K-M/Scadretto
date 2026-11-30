@@ -609,10 +609,11 @@ final class ScadrettoUITests: XCTestCase {
     /// OpenSCAD source of `lines` lines with the token mix of handwritten files: assignments,
     /// arithmetic, comments, keywords, calls and strings, without console output.
     private static func largeSource(lines: Int) -> String {
-        var text = "// Generated benchmark source.\n"
+        // Each line reads only names defined above it, so the source evaluates without warnings.
+        var text = "// Generated benchmark source.\nw_0 = 1;\n"
         for line in 1..<lines {
             switch line % 4 {
-            case 0: text += "w_\(line) = \(line).5 * 2 + w_\(line - 1) / 3; // width \(line)\n"
+            case 0: text += "w_\(line) = \(line).5 * 2 + w_\(line - 4) / 3; // width \(line)\n"
             case 1: text += "s_\(line) = w_\(line - 1) > 0 ? str(\"w\", \(line)) : undef;\n"
             case 2: text += "function f_\(line)(x = \(line)) = [for (i = [0 : 2]) x + i * 0.25];\n"
             default: text += "module m_\(line)(d = 4) { translate([\(line), 0, 0]) cylinder(d = d, h = 2); }\n"
