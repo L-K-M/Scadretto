@@ -1028,6 +1028,9 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         if item.action == #selector(revertToLastSaved(_:)) {
             return fileURL != nil && (isDocumentEdited || hasUnautosavedChanges)
         }
+        if item.action == #selector(revealInFinder(_:)) || item.action == #selector(copyFilePath(_:)) {
+            return fileURL != nil
+        }
         return super.validateUserInterfaceItem(item)
     }
 
@@ -1058,6 +1061,18 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
                 presentError(error)
             }
         }
+    }
+
+    @IBAction func revealInFinder(_ sender: Any?) {
+        guard let url = fileURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    @IBAction func copyFilePath(_ sender: Any?) {
+        guard let url = fileURL else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(url.path, forType: .string)
     }
 
     override func close() {
