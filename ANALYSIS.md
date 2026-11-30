@@ -1,10 +1,14 @@
 # Scadretto analysis and backlog
 
-Review date: 2026-12-01. Baseline reviewed: `8c3ea92` (v0.1.1).
-This document consolidates the read-only `tmp.md` audit and the implementation
-work that followed it. Completed items are summarized once, then removed from
-the active backlog. Remaining entries include evidence, impact, a proposed
-approach and an acceptance check so an LLM can pick them up directly.
+Review dates: 2026-11-30 and 2026-12-01. Baseline reviewed: `8c3ea92` (v0.1.1).
+At consolidation `origin/main` was `0a11b39`.
+
+This document consolidates two independent read-only audits (the `tmp.md`
+records) and the implementation work that followed them. Completed items are
+summarized once, then removed from the active backlog. Remaining entries
+include evidence, impact, a proposed approach and an acceptance check so an
+LLM can pick them up directly. Duplicate findings from the two audits are
+merged, and neither audit's branches or pull requests were used as a source.
 
 ## Completed in this audit
 
@@ -24,13 +28,30 @@ approach and an acceptance check so an LLM can pick them up directly.
   A focused UI test covers opening, searching and filtering. PR #148, merged as
   `1621f04`.
 
-Deferred review suggestions: the final icon reviews suggested a larger
-transparent macOS icon margin and clearer wording about local renderer
-version sensitivity. Both are minor polish items left for a follow-up after
-two consecutive minor-only review rounds.
+Implemented by the second audit, open at consolidation (GLM review clean; CI
+checks were still queued on the shared runners):
 
-The original `tmp.md` remains in Git history as the complete Step 1 record.
-Other agents' branches and pull requests were not used for this audit.
+- **Editor display conveniences.** View > Wrap Lines, View > Editor Font
+  (11-24 pt) and Edit > Go to Line (Cmd-L) move a zero-length caret to the
+  requested line. `SourceBuffer` gained `lineCount` and `lineRange(atLine:)`
+  with tests. PR #149.
+- **Inspector and disk-viewer correctness.** The property popup now follows the
+  same writable flag as the value field, so a stale scene or an active
+  composition disables both. The disk-version viewer reports the first invalid
+  UTF-8 byte instead of substituting U+FFFD. PR #151.
+- **Reveal in Finder and Copy Path.** File menu commands for the current
+  document, disabled when there is no file URL. PR #155.
+- **Viewport reference grid.** View > Show Grid draws a depth-tested decimal
+  grid on the model's base plane. The pure geometry builder is unit-tested.
+  PR #160.
+
+Deferred review suggestions: the final icon reviews suggested a larger
+transparent macOS icon margin and clearer wording about local renderer version
+sensitivity. Both are minor polish items left for a follow-up after two
+consecutive minor-only review rounds.
+
+The original `tmp.md` files remain in Git history as the complete Step 1
+records.
 
 ## What is already strong
 
@@ -45,6 +66,14 @@ scoped, formulas can receive local offsets without being folded, and stale
 results cannot navigate or write back. The shared-source constellation and
 before/after comparison cut are distinctive features worth keeping prominent.
 
+The source-edit core is careful with raw bytes: BOM and line-ending handling,
+checked transactions, stale-revision rejection and inverse edits for undo are
+all present and tested. The worker protocol is versioned, identity-bound and
+defensively decoded with byte caps, `O_NOFOLLOW`, matrix and bounds validation.
+The visual-edit planner is honest about what it cannot verify: `dragBlocker`,
+`impactComplete`, `opaqueFrame`, iteration zero and shared paths all degrade to
+numeric entry with an explanation instead of a wrong drag.
+
 The existing performance record is encouraging: plate commit-to-frame p95 was
 244 ms, plate and stress orbit p95 were 16.7 ms, and typing while busy had 0.7 ms
 p95 main-thread handling on the recorded M4 Max. Those numbers cover small
@@ -52,7 +81,7 @@ fixtures and do not establish large-document or cold-start behavior.
 
 ## Verification performed
 
-- Fetched `origin` and started this review from current `origin/main`.
+- Fetched `origin` and started each review from current `origin/main`.
 - Read the implementation plan, architecture, editing rules, verification
   guide, CI guide, performance record, real-Mac report and distribution record.
 - Reviewed the app shell, document lifecycle, preview scheduling, source editor,
@@ -65,9 +94,9 @@ fixtures and do not establish large-document or cold-start behavior.
   690 window size. The source pane is 310 pt, the inspector 200 pt, and the
   viewport receives the remainder. The inspector is hidden until selection.
 - Reviewed existing UI evidence screenshots. No new trackpad, Retina, VoiceOver
-  speech or clean-install test was performed in this review.
+  speech or clean-install test was performed in these reviews.
 
-Implementation verification added during this audit:
+Implementation verification added during the audits:
 
 - `swift test --package-path Packages/ScadrettoKit` passed after the STL
   precision fix, including a regression that fails when double-precision
@@ -83,11 +112,16 @@ Implementation verification added during this audit:
   scripts.
 - `Scripts/verify-engine` passed locally against the pinned worker and
   reference runtime.
+- The second audit added package tests for `SourceBuffer.lineCount` /
+  `lineRange(atLine:)` (plain, trailing-newline, empty, BOM/CRLF and Unicode
+  separators) and for the grid geometry builder (coverage, base plane, decimal
+  step and degenerate bounds). `Scripts/build.sh --debug` passed for each of
+  its four open PRs.
 
 At consolidation, the PR repository checks and completed GLM reviews had
-passed. The macOS pinned-engine CI jobs were still queued when the PRs merged;
-the equivalent pinned-engine verification passed locally. A post-merge icon
-review was also still running.
+passed for the merged work. The macOS pinned-engine CI jobs were still queued
+when the PRs were written; the equivalent pinned-engine verification passed
+locally. A post-merge icon review was also still running.
 
 ## Priority and confidence
 
@@ -154,32 +188,71 @@ incremental indexing or reject them at open with an actionable size limit.
 Acceptance: documented limits match actual behavior; opening a file over the
 limit never crashes or appears to hang.
 
-### Investigated and cleared: startup cancellation and immediate exit
+### A4. P3: line numbers are recomputed from the whole prefix
 
-The initial review suspected two races in `WorkerProcess`: cancellation between
-the stop check and `process.run()`, and process exit before `run` installs its
-continuation. Both are prevented by actor isolation. `run` has no suspension
-between its initial check and the synchronous `withCheckedContinuation` closure,
-so `requestStop` and `didExit` cannot interleave in those windows. No extra
-locking or redundant stop checks are warranted. Add deterministic regression
-tests for cancellation before launch and immediate process exit so future
-refactors cannot silently invalidate this actor-isolation argument.
+Evidence: `ScadrettoDocument.line(of:)` counts newlines in
+`bytes.prefix(offset)` on every inspector refresh (`ScadrettoDocument.swift:851`).
+`SourceBuffer` already stores `lineEnds`, so a binary search is available.
+
+Impact: selecting features in a large file does O(file) work on the main
+thread per refresh. Small next to parsing, but free to avoid.
+
+Proposal: expose a `lineNumber(atByteOffset:)` on `SourceBuffer` and use it in
+the inspector; the second audit added `lineCount` and `lineRange(atLine:)` in
+the same area.
+
+Acceptance: inspector binding line numbers stay exact for BOM, CRLF and
+Unicode separators, and the refresh no longer scans the prefix.
+
+### Investigated and cleared: worker startup and stop races
+
+The initial review suspected three races in `WorkerProcess`: cancellation
+between the stop check and `process.run()`, process exit before `run` installs
+its continuation, and a stop requested before `live` is set. All are prevented
+by actor isolation. `run` executes the launch section synchronously up to its
+`withCheckedContinuation` suspension, so `requestStop` cannot interleave before
+`live = true`; a stop requested earlier is caught by the top-of-run check, and
+one requested after the suspension terminates the process. No extra locking or
+redundant stop checks are warranted. Add deterministic regression tests for
+cancellation before launch and immediate process exit so future refactors
+cannot silently invalidate this actor-isolation argument.
+
+### Investigated and cleared: console link generation
+
+A console link stores the row index in its `NSNumber`. Both the click handler
+and `PreviewSidebar.show(result:)` run on the main actor, so a click cannot
+observe a newer `messages` array; the index is valid when the click is handled.
+No change is needed. If the console is ever updated off the main actor, the
+link should carry the file/span directly instead.
+
+### Investigated and cleared: error-scene outline
+
+Error manifests may not carry a scene, so `PreviewWorkspace.update` passes an
+empty instance array for `.modelError` and `.unsupportedDimension`; the outline
+is cleared rather than populated with inert rows. No change is needed.
 
 ## B. Performance and scalability
 
-### B1. P2: syntax highlighting repaints the entire document on the main actor
+### B1. P2: large-source editing repaints and recompares the whole document
 
 Evidence: parsing is asynchronous, but `paint` removes temporary attributes
 from the entire buffer and reapplies every syntax range
-(`SourceWindowController.swift:555`). This runs after each accepted parse.
+(`SourceWindowController.swift:555`). `show(_:)` also compares
+`editor.string.utf16` with the snapshot's display text and rebuilds a
+`TextDelta` over the whole document on every commit
+(`SourceWindowController.swift:223`), and `scheduleSyntax` re-parses the whole
+buffer on every commit without an old tree. The current benchmark uses the
+small mounting plate and cannot detect this.
 
 Impact: large files can stutter even though parsing itself is off the main
-thread. The current benchmark uses the small mounting plate and cannot detect
-this.
+thread. CPU and energy use grow with file size, and the syntax snapshot the
+planner depends on may lag on a large file.
 
 Proposal: track the text delta and repaint only affected syntax ranges,
-including ranges that crossed the edit boundary. Preserve a full repaint for
-initial load and wholesale replacement. Add a large-source benchmark.
+including ranges that crossed the edit boundary; skip the text update when the
+revision is unchanged; use Tree-sitter's incremental parse with an edited old
+tree. Preserve a full repaint for initial load and wholesale replacement, and
+keep the planner's stale-snapshot rejection. Add a large-source benchmark.
 
 Acceptance: editing in a 1 MB source keeps main-thread syntax painting within
 the typing budget, and multiline comments/strings retain correct colors after
@@ -196,7 +269,7 @@ mesh and builds a picker (`DocumentPreview.swift:20`).
 Impact: the recorded sub-millisecond preparation applies to small scenes. A
 large valid model can cause a long utility-thread preparation phase and high
 peak memory. Preparation is off the main actor, which is the correct first
- safeguard.
+safeguard.
 
 Proposal: benchmark 100k, 500k and 1M triangle scenes. Reuse unchanged operand
 meshes across evaluations where identity proves it safe, and consider a
@@ -205,7 +278,43 @@ coarser picking fallback when the BVH budget is exceeded.
 Acceptance: publish p50/p95 preparation time and peak memory for large meshes;
 typing and camera control remain responsive throughout.
 
-### B3. P2: the instance outline is rebuilt and eagerly expanded
+### B3. P2: ghost meshes are merged on the main thread
+
+Evidence: `PreviewWorkspace.updateGhost` calls `PreviewGeometry.ghost(for:)`
+on the main actor (`PreviewWorkspace.swift:296`), and `ViewportGhost.init`
+copies up to `defaultLimit = 600_000` positions and indices. `showGhost` is
+called from `ScadrettoDocument.showProperty` and from `PreviewWorkspace.update`.
+
+Impact: selecting a feature shared by many detailed cutters (the documented
+stress case is 100 cutters at `$fn = 64`) can copy tens of megabytes on the main
+thread, producing a visible stall exactly when the user clicks the model.
+
+Proposal: build the ghost mesh off the main actor (the geometry is immutable and
+`Sendable`), or cache ghosts by affected-instance set and triangle budget.
+
+Acceptance: selecting a shared feature in the stress fixture never blocks the
+main thread long enough to drop camera frames; the ghost still matches the
+affected set.
+
+### B4. P2: the handle overlay is re-uploaded every frame
+
+Evidence: `ViewportRenderer.draw` converts the `[ViewportVertex]` overlay to a
+new `MTLBuffer` every frame while a handle or guides are visible
+(`ViewportView.swift:1131`). `ScadrettoDocument.guideLimit` is 256 and each
+diameter guide emits two 32-segment rings plus four lines, so a 256-instance
+shared diameter produces roughly 35k vertices (about 840 KB) per frame.
+
+Impact: dragging a shared diameter across many instances can stutter even though
+the mesh itself is static. The M4 benchmark used the five-bore plate, so this
+path was not measured.
+
+Proposal: cache the overlay buffer per (handle id, guide set, drag value
+bucket) or build the ring/guide geometry once and update only the dynamic tip.
+
+Acceptance: a drag across the 100-cutter fixture with a shared diameter keeps
+presented-frame p95 at or below 33 ms.
+
+### B5. P2: the instance outline is rebuilt and eagerly expanded
 
 Evidence: every accepted result reconstructs the complete outline and expands
 roots and loop nodes (`PreviewSidebar.swift:135`). Selection is then cleared.
@@ -221,7 +330,7 @@ Acceptance: reevaluation preserves the user's expansion/scroll context when
 the scene still contains the selected path; a 10k-instance fixture remains
 usable.
 
-### B4. P3: no persistent geometry cache or incremental worker protocol
+### B6. P3: no persistent geometry cache or incremental worker protocol
 
 Evidence: each request launches a fresh worker and evaluates the complete
 snapshot (`EngineClient.swift:155`). The performance record explicitly says no
@@ -238,6 +347,20 @@ Acceptance: a measured workload shows a meaningful win without stale geometry,
 memory growth or weakened process isolation.
 
 ## C. Missing workflows
+
+### C1. P2: no line-level editing commands
+
+Evidence: the Edit menu has Undo/Redo, Cut/Copy/Paste, Select All and Find, but
+no Duplicate Line, Delete Line, Move Line Up/Down or Indent/Unindent.
+
+Impact: common editor operations are missing; users must select and edit
+manually.
+
+Proposal: add the standard line commands through the `NSTextView` delegate path,
+keeping one undo entry per command.
+
+Acceptance: each command is one undo entry and preserves bytes outside the
+edited range.
 
 ### C2. P2: no image or viewport snapshot export
 
@@ -328,6 +451,57 @@ a safe reduced preview path, with strict timeout and resource limits.
 Acceptance: Finder previews a valid source offline, handles invalid source
 without hanging, and cannot modify user files.
 
+### C8. P2: no source symbol navigator
+
+Evidence: the sidebar outline is built from executed instances, not source
+declarations. Tree-sitter already collects `moduleNames` and calls
+(`SyntaxParser`).
+
+Impact: in a long file the user cannot jump to a module or function definition;
+the executed outline answers a different question.
+
+Proposal: add a source symbol navigator (modules, functions, assignments) using
+the existing syntax snapshot, with a jump action that selects the declaration.
+
+Acceptance: every module and function in the plate is listed and jumps to the
+correct line; the navigator updates after an edit.
+
+### C9. P2: no auto-indent or bracket closing
+
+Evidence: `textView(shouldChangeTextInRanges:replacementStrings:)` forwards the
+replacement to the document without adjusting indentation.
+
+Impact: writing nested `for`/`if`/`module` blocks is slower and error-prone.
+
+Proposal: on a newline, copy the previous line's indentation; optionally close
+`{}`, `[]`, `()`. Must not fight the verified-edit planner or byte preservation.
+
+Acceptance: indentation and closing brackets are one undo entry and never
+alter bytes outside the inserted range.
+
+### C10. P2: no command palette
+
+Evidence: commands are reachable only through menus and a few key equivalents.
+
+Impact: keyboard-first users must memorize menus; a Cmd-Shift-P palette is now
+table stakes for a high-value macOS app.
+
+Proposal: add a palette over `NSApp.mainMenu` actions with a filter field.
+
+Acceptance: every menu command is searchable and runnable from the palette;
+the palette is keyboard-only accessible.
+
+### C11. P3: no multi-cursor, code folding or minimap
+
+Evidence: the editor is a plain `NSTextView` adapter.
+
+Impact: expected in a modern editor, but each is a substantial project.
+
+Proposal: treat as backlog; a minimap is the most visible and can be built from
+the existing layout manager.
+
+Acceptance: folding and multi-cursor preserve the transaction and undo model.
+
 ## D. Interaction, information architecture and accessibility
 
 ### D1. P2: the default three-pane layout is cramped on common laptop widths
@@ -346,20 +520,39 @@ console into a collapsible bottom drawer or separate window.
 Acceptance: the example is usable at 1280 x 800 and on a 13-inch display; pane
 state persists per window without overlapping controls.
 
-### D2. P2: important view commands are menu-only
+### D2. P2: important view commands are menu-only; there is no window toolbar
 
-Evidence: frame, standard views, projection, edges, axes and snap live in
+Evidence: frame, standard views, projection, edges, axes, grid and snap live in
 menus (`ScadrettoApp.swift:126`). The viewport context menu contains only a
-subset.
+subset, and the window has no `NSToolbar`.
 
-Impact: discovery and mouse efficiency are poor for a visual application.
+Impact: discovery and mouse efficiency are poor for a visual application, and
+the window lacks the affordances of a high-value macOS document app.
 
-Proposal: add a compact viewport toolbar or floating HUD with frame, standard
-views, projection, edges/axes and snap. Keep menus and keyboard shortcuts as
-the accessible canonical commands.
+Proposal: add a compact window toolbar (New/Open/Save, preview status, view
+toggles) and/or a viewport HUD with frame, standard views, projection,
+edges/axes/grid and snap. Keep menus and keyboard shortcuts as the accessible
+canonical commands.
 
-Acceptance: every view command is reachable by pointer, keyboard and VoiceOver;
-the HUD does not obscure the model at the minimum window size.
+Acceptance: every view command is reachable by pointer, keyboard and
+VoiceOver; the toolbar or HUD does not obscure the model at the minimum window
+size.
+
+### D3. P2: no framing or focus for the selected instance
+
+Evidence: View > Frame Model frames the whole scene; there is no per-instance
+frame command, even though `PreviewGeometry.extents` already computes world
+bounds per instance.
+
+Impact: after selecting a small feature in a large model the user must orbit and
+zoom by hand.
+
+Proposal: add Model > Focus Selection, using the selected instance's extents.
+Note that a concurrent branch (`codex/viewport-gizmo-frame-selection`) may
+already be implementing this; check before starting.
+
+Acceptance: the selected instance fills the view without changing projection;
+an empty selection falls back to the whole scene.
 
 ### D4. P2: the empty state has no guidance
 
@@ -404,7 +597,22 @@ jump action, while retaining the compact status summary.
 Acceptance: every diagnostic remains reachable by keyboard and announces its
 file and location; large warning sets do not make the menu unwieldy.
 
-### D7. P3: accessibility coverage is promising but not fully human-verified
+### D7. P3: the status line is thin
+
+Evidence: the preview status shows triangle count and a warning, and the source
+status shows "UTF-8" or a syntax-error count. Bounds, part count, evaluation
+time, snap and projection are not shown.
+
+Impact: the user must open the worker log or infer scale from the grid; the
+bounding box is the number every CAD user wants first.
+
+Proposal: add a readable status readout with bounds, triangles, evaluation
+time, snap and projection mode.
+
+Acceptance: the readout updates with each accepted scene and never truncates
+the dependency notice.
+
+### D8. P3: accessibility coverage is promising but not fully human-verified
 
 Evidence: the real-Mac report explicitly lists VoiceOver speech/navigation,
 trackpad behavior, Retina picking and macOS 14 as unverified.
@@ -420,32 +628,54 @@ property, compare revisions and recover from an error without the mouse.
 
 ## E. Visual design and macOS fit
 
+### E1. P2: the viewport does not follow the system appearance
+
+Evidence: `ViewportView` hard-codes a dark clear color
+(`ViewportView.swift:209`), `ViewportRenderer.draw` hard-codes the warm base
+color, and the overlay colors are hard-coded dark plates in
+`ConstellationOverlay.swift`, `ComparisonCutOverlay.swift` and
+`CaliperOverlay.swift`. The editor and sidebar use system colors, so in Light
+Mode the window is split between a light chrome and a dark viewport.
+
+Impact: the app looks unfinished in Light Mode and ignores the user's
+appearance setting.
+
+Proposal: add an appearance setting (Automatic / Dark / Light) or observe
+`NSApp.effectiveAppearance`; drive the clear color, base color, grid and
+overlay plates from it. Consolidate the repeated brass/mint/ink literals into
+one semantic palette.
+
+Acceptance: all states meet contrast requirements in light and dark
+appearance; selection remains visible without relying on color alone.
+
 ### E2. P2: viewport shading is functional but visually flat
 
-Evidence: the fragment shader uses one directional light and a Z-up
-hemisphere fill (`ScadrettoShaders.metal:45`). There are no shadows, ambient
-occlusion, material cues or rim highlights.
+Evidence: the fragment shader uses one directional light and a Z-up hemisphere
+fill (`ScadrettoShaders.metal:45`). There are no shadows, ambient occlusion,
+material cues or rim highlights.
 
 Impact: intersecting features and deep bores can be harder to read, and the
 viewport feels less premium than the interaction design.
 
 Proposal: add a restrained studio-light rig with a soft key, cool fill and
-subtle rim. Evaluate SSAO only after profiling; do not trade frame pacing for
-decoration.
+subtle rim or specular. Evaluate SSAO only after profiling; do not trade frame
+pacing for decoration.
 
 Acceptance: mounting-plate depth is easier to read in blind comparison, and
 stress-orbit p95 remains at or below 33 ms on the reference machine.
 
-### E3. P2: no ground grid or orientation gizmo
+### E3. P2: no orientation gizmo (the ground grid is now implemented)
 
 Evidence: axes are three lines at the world origin, controlled by Show Axes;
-there is no ground plane, adaptive grid or view-direction cube.
+there is no clickable view-direction cube. The ground-grid half of this entry
+landed as PR #160.
 
 Impact: users lose spatial context when orbiting and cannot quickly recover a
-known view or understand scale.
+known view.
 
-Proposal: add an adaptive ground grid with a unit setting and a clickable
-orientation gizmo tied to the existing standard views.
+Proposal: add a clickable orientation gizmo tied to the existing standard
+views. A concurrent branch (`codex/viewport-gizmo-frame-selection`) may already
+be implementing this; check before starting.
 
 Acceptance: the grid remains stable under pan/zoom, respects model units and
 does not z-fight; the gizmo is keyboard accessible and hides in 2D/empty views
@@ -464,8 +694,8 @@ Proposal: define a small semantic style palette for code, selection, scope,
 warning and stale states. Respect system accent/contrast settings and offer a
 high-contrast option.
 
-Acceptance: all states meet contrast requirements in light and dark appearance;
-selection remains visible without relying on color alone.
+Acceptance: all states meet contrast requirements in light and dark
+appearance; selection remains visible without relying on color alone.
 
 ### E5. P3: motion and delight are underused outside editing
 
@@ -504,25 +734,95 @@ information, not as an unsupported claim that the part is printable.
 Acceptance: checks are derived from the actual exported mesh, explain their
 limits and never block export without an explicit user choice.
 
-### F3. P3: parameter playground
+### F3. P2: parameter playground and overview
 
-Generate a small gallery of safe numeric variations for one selected parameter,
-evaluate them in parallel within the worker budget, and let the user promote a
-variant to the real source. This would make the worker's procedural nature
-visible without introducing an AI chatbot.
+The worker already traces named parameters and module arguments. Generate a
+small gallery of safe numeric variations for one selected parameter, evaluate
+them in parallel within the worker budget, and let the user promote a variant
+to the real source. A read-only parameter overview panel (name, evaluated
+value, affected instance count) is the first slice and needs no evaluation.
 
-Acceptance: each tile shows its exact source edit, evaluation time and geometry;
-closing the playground leaves the document untouched unless a tile is promoted.
+Acceptance: each tile shows its exact source edit, evaluation time and
+geometry; closing the playground leaves the document untouched unless a tile
+is promoted.
 
 ### F4. P3: reversible "what changed?" timeline
 
 Use the existing checked transactions and scene comparison to build a visual
 timeline of parameter edits. Each entry can restore source and camera together.
 This is more useful than a generic undo stack because it preserves design
-intent.
+intent. The app currently keeps only one last-good result, so this needs a
+small history of accepted results.
 
 Acceptance: timeline restore is one undoable transaction and preserves
 untouched source bytes.
+
+### F5. P2: measurement tool
+
+The picker already returns a world-space hit point. A click-click measure mode
+that shows a caliper and the distance (and optionally the vector) between two
+surfaces would be genuinely useful and matches the existing instrument
+language.
+
+Acceptance: click two points on the plate, see a dimension line and a value;
+Escape cancels and no source bytes change.
+
+### F6. P2: camera bookmarks
+
+`ViewportCamera` is a value type; saving and restoring a handful of poses is
+trivial. The 3D mouse already has a Menu button that returns to the opening
+view, which is a one-slot version of this.
+
+Acceptance: bookmark the current view, orbit away, restore from the menu.
+
+### F7. P2: binding trace and "explain this value"
+
+The engine's `chain` and `inputs` are already decoded. A read-only tree that
+shows how the selected value was produced (`d ← hole_d ← argument ← literal`),
+with a plain-language sentence, would make the "why can't I drag this?" cases
+legible instead of a one-line message.
+
+Acceptance: select a computed value and see every step with its source span;
+the sentence names the controlling parameter and the line.
+
+### F8. P2: hover dimension readout
+
+Hovering a surface could show its diameter or the local point in a tooltip,
+using the existing picker. This is a small delight that fits the caliper theme.
+
+Acceptance: the readout appears only while hovering a pickable surface and
+does not interfere with camera or handle gestures.
+
+### F9. P3: blueprint mode
+
+A viewport mode that draws the mesh as edges over a grid with a paper-like
+background and hides the ghost. Cheap once the grid and appearance work exist,
+and it makes the app feel like a real drafting tool.
+
+Acceptance: the mode is a toggle, respects Reduce Motion and does not change
+the shaded model's geometry.
+
+### F10. P3: snap tick marks
+
+Drag snap already performs `NSHapticFeedbackManager.alignment`. A visible tick
+mark on the caliper at each snapped value would make the snap legible.
+
+Acceptance: ticks appear only while dragging with a nonzero snap increment.
+
+### F11. P3: quick library insertion
+
+A palette of common OpenSCAD modules and snippets (`difference()`,
+`linear_extrude()`, `minkowski()`) that inserts at the cursor. Requires care
+with the byte-preservation and undo model.
+
+Acceptance: insertion is one undo entry and preserves surrounding bytes.
+
+### F12. P3: sound design
+
+A subtle click on snap and a soft confirmation on commit, off by default. The
+app already uses haptics; audio is the natural companion.
+
+Acceptance: sound respects the setting and never plays during rapid typing.
 
 ## G. Test and release gaps
 
@@ -533,8 +833,9 @@ The current benchmark is a strong baseline but covers only the small plate,
 render, large source editing, large mesh preparation, Retina/120 Hz frame
 pacing, many-open-document scheduling and low-memory behavior.
 
-Acceptance: publish raw logs, machine/toolchain details and percentiles for each
-workload; do not infer large-scene performance from the existing plate numbers.
+Acceptance: publish raw logs, machine/toolchain details and percentiles for
+each workload; do not infer large-scene performance from the existing plate
+numbers.
 
 ### G2. P2: test the distribution experience, not only the package
 
@@ -550,11 +851,23 @@ checksums and a recorded clean-Mac result.
 UI tests assert behavior and take screenshots, but there is no stable visual
 baseline for the viewport, inspector or empty state.
 
-Proposal: capture deterministic reference images for representative states and
-compare structural regions rather than fragile whole-screen pixels.
+Proposal: capture deterministic reference images for representative states
+and compare structural regions rather than fragile whole-screen pixels.
 
 Acceptance: unintended layout or shading changes fail CI, while font
 rendering, display scale and theme differences are handled explicitly.
+
+### G4. P2: cover the new editor commands with UI tests
+
+The second audit's editor commands (wrap, font size, go to line), menu items
+(Reveal, Copy Path, Show Grid) and inspector state were verified by package
+tests and a Debug build, but not by the native UI test plan.
+
+Proposal: add focused UI tests for menu state, wrap behavior, go-to-line
+selection and the disabled inspector popup.
+
+Acceptance: the UI suite passes on the merged revision and fails when the
+behavior regresses.
 
 ## H. Recommended implementation sequence
 
@@ -563,11 +876,13 @@ rendering, display scale and theme differences are handled explicitly.
    any of these pieces.
 2. A1/A3/B1/G1: measure and bound large-source behavior, descendant cleanup and
    main-thread syntax painting.
-3. B2/B3/G1: profile large meshes and outlines, then optimize the measured
-   bottlenecks before adding caches.
-4. E2/E3: improve viewport depth cues and spatial orientation while protecting
-   frame pacing.
-5. C4/C5/C6 and the remaining P3 ideas: pursue as separately designed projects.
+3. B2/B3/B4/B5/G1: profile large meshes, ghosts, overlays and outlines, then
+   optimize the measured bottlenecks before adding caches.
+4. E1/E2/E3: improve appearance, depth cues and spatial orientation while
+   protecting frame pacing.
+5. C1/C8/C9/C10 and the remaining P2 workflows: line commands, symbol
+   navigator, auto-indent and the command palette.
+6. C4/C5/C6 and the remaining P3 ideas: pursue as separately designed projects.
 
 Keep each implementation in a focused pull request with regression coverage.
 Do not fold larger items into an unfocused overhaul.
