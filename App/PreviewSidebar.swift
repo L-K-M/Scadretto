@@ -15,11 +15,15 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
         }
 
         var title: String {
-            let bindings = instance.iteration.sorted(by: { $0.key < $1.key }).map {
-                "\($0.key) = \($0.value.formatted(.number.grouping(.never)))"
-            }
             let name = role == .subtracted ? "− \(instance.name)" : instance.name
-            return bindings.isEmpty ? name : "\(name)  (\(bindings.joined(separator: ", ")))"
+            return bindings.isEmpty ? name : "\(name)  (\(bindings))"
+        }
+
+        /// The loop variables of this occurrence, such as `i = 2`.
+        var bindings: String {
+            instance.iteration.sorted(by: { $0.key < $1.key }).map {
+                "\($0.key) = \($0.value.formatted(.number.grouping(.never)))"
+            }.joined(separator: ", ")
         }
     }
 
@@ -75,6 +79,7 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
         console.textContainer?.widthTracksTextView = true
         console.setAccessibilityIdentifier("console")
         console.setAccessibilityLabel("Evaluation console")
+        console.linkTextAttributes = [.underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
         console.delegate = self
 
         diagnosticMenu.setAccessibilityLabel("Jump to a diagnostic")
@@ -246,7 +251,11 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
     private func rebuildDiagnostics() {
         diagnosticMenu.removeAllItems()
         let diagnostics = result?.diagnostics ?? []
-        let title = diagnostics.isEmpty ? "No diagnostics" : "\(diagnostics.count) diagnostics"
+        let title = switch diagnostics.count {
+        case 0: "No diagnostics"
+        case 1: "1 diagnostic"
+        default: "\(diagnostics.count) diagnostics"
+        }
         diagnosticMenu.addItem(withTitle: title)
         for (index, diagnostic) in diagnostics.enumerated() {
             let line = diagnostic.message.split(whereSeparator: \.isNewline).first.map(String.init) ?? diagnostic.message
@@ -271,11 +280,19 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
             let group = row.group.lowercased()
             if filter.indexOfSelectedItem == 1 && ["echo", "trace"].contains(group) { continue }
             if filter.indexOfSelectedItem == 2 && group != "echo" { continue }
-            var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+            var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Self.color(forGroup: group)]
             if row.fileID != nil { attributes[.link] = NSNumber(value: index) }
             content.append(NSAttributedString(string: row.text + "\n", attributes: attributes))
         }
         console.textStorage?.setAttributedString(content)
+    }
+
+    /// Errors read red and warnings orange, as in other Mac developer tools; trace output steps
+    /// back. Lines that jump to source keep their color and add an underline.
+    private static func color(forGroup group: String) -> NSColor {
+        if group.contains("error") { return .systemRed }
+        if group.contains("warning") || group == "deprecated" { return .systemOrange }
+        return group == "trace" ? .secondaryLabelColor : .labelColor
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -301,10 +318,12 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let item = item as? Item else { return nil }
-        let label = NSTextField(labelWithString: item.title)
-        label.lineBreakMode = .byTruncatingTail
-        label.setAccessibilityLabel(item.title)
-        return label
+        let cell = outlineView.makeView(withIdentifier: InstanceCell.identifier, owner: self) as? InstanceCell
+            ?? InstanceCell()
+        cell.show(name: item.role == .subtracted ? "− \(item.instance.name)" : item.instance.name,
+                  bindings: item.bindings, symbol: InstanceCell.symbol(for: item.instance.name),
+                  subtracted: item.role == .subtracted, accessibilityTitle: item.title)
+        return cell
     }
 
     var canRevealOccurrence: Bool { selectedInstance?.span != nil }
@@ -317,6 +336,102 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
     @objc func revealOccurrence() {
         guard let result, let span = selectedInstance?.span else { return }
         onReveal?(span.fileID, span, result)
+    }
+}
+
+/// An outline row: a symbol for the kind of instance, its name, and its loop variables after it
+/// in secondary text. The row keeps the plain title as its accessibility label.
+@MainActor
+private final class InstanceCell: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("instanceCell")
+    private static let fallbackSymbol = "cube.transparent"
+
+    private let icon = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.identifier
+        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.setAccessibilityElement(false)
+        label.lineBreakMode = .byTruncatingTail
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addSubview(icon)
+        addSubview(label)
+        imageView = icon
+        textField = label
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 4),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -2),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func show(name: String, bindings: String, symbol: String, subtracted: Bool, accessibilityTitle: String) {
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            ?? NSImage(systemSymbolName: Self.fallbackSymbol, accessibilityDescription: nil)
+        // A subtracted operand is a cutter; its symbol says so in red, its name with a minus sign.
+        icon.contentTintColor = subtracted ? .systemRed : .secondaryLabelColor
+        let text = NSMutableAttributedString(string: name, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.labelColor,
+        ])
+        if !bindings.isEmpty {
+            text.append(NSAttributedString(string: "  \(bindings)", attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
+                .foregroundColor: NSColor.secondaryLabelColor,
+            ]))
+        }
+        label.attributedStringValue = text
+        label.toolTip = accessibilityTitle
+        label.setAccessibilityLabel(accessibilityTitle)
+    }
+
+    /// The SF Symbol for an executed module: what a primitive draws, what an operation does to
+    /// its children, or a generic module symbol for the program's own modules.
+    static func symbol(for name: String) -> String {
+        switch name {
+        case "cube": "cube"
+        case "cylinder": "cylinder"
+        case "sphere": "globe"
+        case "polyhedron": "hexagon"
+        case "square": "square"
+        case "circle": "circle"
+        case "polygon": "pentagon"
+        case "text": "textformat"
+        case "translate": "arrow.up.and.down.and.arrow.left.and.right"
+        case "rotate": "rotate.3d"
+        case "scale", "resize": "arrow.up.left.and.arrow.down.right"
+        case "mirror": "arrow.left.and.right.righttriangle.left.righttriangle.right"
+        case "multmatrix": "squareshape.split.2x2"
+        case "color": "paintpalette"
+        case "union": "plus.square"
+        case "difference": "minus.square"
+        case "intersection": "square.on.square"
+        case "hull": "seal"
+        case "minkowski": "circle.hexagongrid"
+        case "for", "intersection_for", "each": "repeat"
+        case "if", "else": "arrow.triangle.branch"
+        case "linear_extrude": "square.stack.3d.up"
+        case "rotate_extrude": "arrow.clockwise.circle"
+        case "projection": "square.dashed"
+        case "offset": "square.dashed.inset.filled"
+        case "children": "arrow.turn.down.right"
+        case "group": "square.stack"
+        case "import": "square.and.arrow.down"
+        case "surface": "mountain.2"
+        case "render": "cube.transparent"
+        case "echo": "text.bubble"
+        case "assert": "checkmark.shield"
+        case "let", "assign": "equal.square"
+        default: "curlybraces.square"
+        }
     }
 }
 
