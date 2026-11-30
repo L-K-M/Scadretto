@@ -1622,9 +1622,12 @@ private final class WorkerLogWindowController: NSWindowController {
     required init?(coder: NSCoder) { nil }
 
     func show(log: String, truncated: Bool) {
-        guard log != self.log || text.string.isEmpty else { return }
-        self.log = log
-        text.string = log.isEmpty ? "The worker wrote nothing for the latest evaluation." : log
+        // Replacing unchanged text would lose the reader's scroll position and selection.
+        if log != self.log || text.string.isEmpty {
+            self.log = log
+            text.string = log.isEmpty ? "The worker wrote nothing for the latest evaluation." : log
+        }
+        // The same kept text can come from a run that wrote more, so the note always updates.
         let size = log.utf8.count.formatted(.byteCount(style: .file))
         note.stringValue = truncated ? "The worker wrote more; this shows the first \(size)." : log.isEmpty ? "" : size
     }
