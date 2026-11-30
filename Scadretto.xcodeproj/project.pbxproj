@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A11C0C0D3B24F0E9A6C1F002 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A11C0C0D3B24F0E9A6C1F001 /* Assets.xcassets */; };
 		A12C0C0D3B24F0E9A6C1F002 /* KeyboardShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12C0C0D3B24F0E9A6C1F001 /* KeyboardShortcuts.swift */; };
 		074318A108FA4B47D97BF8D8 /* editor-bom-crlf.scad in Resources */ = {isa = PBXBuildFile; fileRef = E8E477BFBAF95B1641A1F784 /* editor-bom-crlf.scad */; };
 		0BCBF4FDB930EBE4CD854632 /* ScadrettoUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC5FDCF42FE991552F3F3E1B /* ScadrettoUITests.swift */; };
@@ -46,6 +47,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		A11C0C0D3B24F0E9A6C1F001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A12C0C0D3B24F0E9A6C1F001 /* KeyboardShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardShortcuts.swift; sourceTree = "<group>"; };
 		0DCE9ABD2847FE35D7D90660 /* ScadrettoUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ScadrettoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		23C51F6E26F6727B3C11B381 /* PreviewSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewSidebar.swift; sourceTree = "<group>"; };
@@ -101,6 +103,7 @@
 		22B57D7D7CE00EC968F4E50B /* App */ = {
 			isa = PBXGroup;
 			children = (
+				A11C0C0D3B24F0E9A6C1F001 /* Assets.xcassets */,
 				A12C0C0D3B24F0E9A6C1F001 /* KeyboardShortcuts.swift */,
 				4FD1D8381C8A94C94D1C70DA /* DocumentPreview.swift */,
 				23C51F6E26F6727B3C11B381 /* PreviewSidebar.swift */,
@@ -255,6 +258,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A11C0C0D3B24F0E9A6C1F002 /* Assets.xcassets in Resources */,
 				E6A1C0D3B24F0E9A6C1F0001 /* mounting-plate.scad in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

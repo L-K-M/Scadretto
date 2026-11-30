@@ -1,0 +1,65 @@
+#!/bin/bash
+# Render the editable master into every macOS app-icon slot.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+source_dir="$root/App/Assets.xcassets/AppIcon.appiconset"
+master="$root/Design/AppIcon.svg"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+check=false
+case "${1:-}" in
+  '') ;;
+  --check) check=true ;;
+  *) echo 'Usage: Scripts/render-app-icon [--check]' >&2; exit 2 ;;
+esac
+set_dir="$source_dir"
+if $check; then
+  set_dir="$tmp/icons"
+  mkdir -p "$set_dir"
+fi
+
+swift - "$master" "$tmp/icon-1024.png" <<'SWIFT'
+import AppKit
+import Foundation
+
+let input = CommandLine.arguments[1]
+let output = CommandLine.arguments[2]
+guard let image = NSImage(contentsOfFile: input), let tiff = image.tiffRepresentation,
+      let bitmap = NSBitmapImageRep(data: tiff),
+      let data = bitmap.representation(using: .png, properties: [:]) else {
+    fputs("Could not render \(input)\n", stderr)
+    exit(1)
+}
+try data.write(to: URL(fileURLWithPath: output), options: .atomic)
+SWIFT
+
+render() {
+  local pixels=$1 name=$2
+  sips -z "$pixels" "$pixels" "$tmp/icon-1024.png" --out "$set_dir/$name" >/dev/null
+}
+
+render 16 icon_16x16.png
+render 32 icon_16x16@2x.png
+render 32 icon_32x32.png
+render 64 icon_32x32@2x.png
+render 128 icon_128x128.png
+render 256 icon_128x128@2x.png
+render 256 icon_256x256.png
+render 512 icon_256x256@2x.png
+render 512 icon_512x512.png
+render 1024 icon_512x512@2x.png
+
+if $check; then
+  for rendered in "$set_dir"/*.png; do
+    cmp -s "$rendered" "$source_dir/$(basename "$rendered")" || {
+      echo "App icon is stale: $(basename "$rendered"); run Scripts/render-app-icon" >&2
+      exit 1
+    }
+  done
+  for committed in "$source_dir"/*.png; do
+    [[ -e $set_dir/$(basename "$committed") ]] || {
+      echo "App icon is no longer rendered: $(basename "$committed")" >&2
+      exit 1
+    }
+  done
+fi

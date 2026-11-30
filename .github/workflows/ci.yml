@@ -136,6 +136,7 @@ jobs:
         run: swift test --package-path Packages/ScadrettoKit
       - name: Build app and UI test bundle
         run: |
+          Scripts/render-app-icon --check
           xcodebuild -project Scadretto.xcodeproj -scheme Scadretto \
             -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" build-for-testing
@@ -143,5 +144,8 @@ jobs:
           test -d "$app" || { echo "expected app bundle not found at $app" >&2; exit 1; }
           /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist" |
             grep -qx 'ch.lkmc.Scadretto'
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$app/Contents/Info.plist" |
+            grep -qx 'AppIcon'
+          test -s "$app/Contents/Resources/AppIcon.icns"
           /usr/libexec/PlistBuddy -c 'Print UTImportedTypeDeclarations' "$app/Contents/Info.plist" |
             grep -q 'UTTypeIdentifier = ch.lkmc.scadretto.scad'
