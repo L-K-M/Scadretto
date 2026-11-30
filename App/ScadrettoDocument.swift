@@ -557,8 +557,10 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
                 try source.buffer.textEdit(range: $0.0, replacement: $0.1)
             }
             let groupsTyping = coalescing && ranges.count == 1 && !replacements[0].contains(where: \.isNewline)
-            let insertedLength = replacements[0].normalizedEditorSeparators.utf16.count
-            let selection = NSRange(location: first.location + insertedLength, length: 0)
+            // Replace All and multi-selection typing can arrive as several
+            // ranges; the caret belongs after the replacement that starts last.
+            let selection = TextReplacement.caret(afterReplacing: ranges, with: replacements)
+                ?? NSRange(location: first.location, length: 0)
             try commit(edits, label: groupsTyping ? "Typing" : "Edit Source",
                        selection: selection, in: window, coalescingFrom: groupsTyping ? first.location : nil)
         } catch {
@@ -1482,15 +1484,6 @@ private enum DocumentExportError: LocalizedError {
 
     var errorDescription: String? {
         "Export requires a current solid preview. Wait for the model to finish evaluating, then try again."
-    }
-}
-
-extension String {
-    var normalizedEditorSeparators: String {
-        replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-            .replacingOccurrences(of: "\u{2028}", with: "\n")
-            .replacingOccurrences(of: "\u{2029}", with: "\n")
     }
 }
 
