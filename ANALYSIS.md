@@ -63,6 +63,23 @@ GLM reviews passed; the required macOS engine jobs were still queued):
   state stays synchronized with menu actions and across document windows.
   PR #142.
 
+Implemented by a further independent review, open at consolidation (GLM
+reviews clean; engine CI was still queued):
+
+- **Inspector popup writability.** The property popup follows the same
+  writable flag as the value field. Overlaps PR #151; consolidate when both
+  are open. PR #145.
+- **Frame Selection.** View > Frame Selection (Shift-0) and a viewport context
+  item frame the selected occurrence through `PreviewGeometry.bounds(of:)`.
+  Overlaps PR #141; coordinate command naming before merging both. PR #147.
+- **Incremental syntax parsing.** Tree-sitter reuses an edited old tree, and
+  an owning handle releases it on success, failure, cancellation and BOM
+  change. Adds regression tests for small edits and a BOM change. PR #152.
+- **Appearance-matched canvas.** The clear color follows the view's effective
+  appearance, covering the first half of E1. PR #153.
+- **Open Recent.** The hand-built File menu now offers recent documents from
+  `NSDocumentController`, with Clear Menu. PR #157.
+
 A duplicate STL export PR from the third audit was closed after the equivalent
 implementation reached main.
 
@@ -234,6 +251,44 @@ the same area.
 Acceptance: inspector binding line numbers stay exact for BOM, CRLF and
 Unicode separators, and the refresh no longer scans the prefix.
 
+### A5. P2: iCloud and File Provider dependencies are never materialized
+
+Evidence: `DependencyWatch` stats paths, reads bytes and compares digests, but
+no `ubiquitousItemDownloadingStatusKey`, `startDownloadingUbiquitousItem(at:)`
+or generic File Provider materialization exists in the app. A placeholder
+include makes the worker read an empty or missing file.
+
+Impact: a document whose include lives in iCloud Drive fails to preview until
+the user downloads it elsewhere, although the plan requires automatic
+materialization.
+
+Proposal: before evaluation, check each known dependency's download status,
+start downloads, bound the wait, name the pending file in the status area and
+retry once current. Use a coordinated read that starts materialization for
+non-iCloud placeholders.
+
+Acceptance: opening a document with a not-yet-downloaded iCloud include
+downloads and evaluates without manual steps; a bounded failure names the file
+and offers Retry/Cancel.
+
+### A6. P3: resolved-winner validation and blocked multi-window keystrokes
+
+Evidence: `ResultDecoder` accepts a `LookupRecord.resolvedWinner` that is
+absolute without checking that it resolves to `winner`.
+`ScadrettoDocument.changeText` drops a keystroke made while another window of
+the same document is composing instead of finishing that composition and
+replaying the edit.
+
+Impact: low. The watcher independently resolves symlinks and multi-window
+composition is rare, but both lose information the plan asks to preserve.
+
+Proposal: enforce the resolved-winner invariant or drop the field; replay the
+insertion when its preconditions still hold.
+
+Acceptance: golden protocol tests reject a mismatched resolved winner; a test
+drives typing in one window during composition in another and asserts both edits
+survive with one undo entry each.
+
 ### Investigated and cleared: worker startup and stop races
 
 The initial review suspected three races in `WorkerProcess`: cancellation
@@ -283,6 +338,9 @@ including ranges that crossed the edit boundary; skip the text update when the
 revision is unchanged; use Tree-sitter's incremental parse with an edited old
 tree. Preserve a full repaint for initial load and wholesale replacement, and
 keep the planner's stale-snapshot rejection. Add a large-source benchmark.
+
+Status: PR #152 implements the incremental parse with an owning cached tree;
+the repaint-only-changed-ranges and TextDelta comparisons remain open.
 
 Acceptance: editing in a 1 MB source keeps main-thread syntax painting within
 the typing budget, and multiline comments/strings retain correct colors after
@@ -532,6 +590,23 @@ the existing layout manager.
 
 Acceptance: folding and multi-cursor preserve the transaction and undo model.
 
+### C12. P3: no Open Recent menu
+
+Evidence: the app builds its File menu in code, so `NSDocumentController`’s
+recent-document list is never surfaced.
+
+Impact: a familiar way to return to recent work is missing; the user must
+remember paths or use Finder.
+
+Proposal: populate a submenu from `recentDocumentURLs` when the File menu
+opens, open through `openDocument(withContentsOf:display:)`, and offer Clear
+Menu.
+
+Status: PR #157 implements this and is open.
+
+Acceptance: opening a recent file creates the usual document with independent
+state; the empty state is visible and Clear Menu empties the list.
+
 ## D. Interaction, information architecture and accessibility
 
 ### D1. P2: the default three-pane layout is cramped on common laptop widths
@@ -674,6 +749,9 @@ Proposal: add an appearance setting (Automatic / Dark / Light) or observe
 `NSApp.effectiveAppearance`; drive the clear color, base color, grid and
 overlay plates from it. Consolidate the repeated brass/mint/ink literals into
 one semantic palette.
+
+Status: PR #153 observes `viewDidChangeEffectiveAppearance` for the clear
+color only; base color, grid and overlay palettes remain hard-coded.
 
 Acceptance: all states meet contrast requirements in light and dark
 appearance; selection remains visible without relying on color alone.
