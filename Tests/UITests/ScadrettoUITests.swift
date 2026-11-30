@@ -1459,6 +1459,7 @@ final class ScadrettoUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "6", "The next edit must start from the restored value")
         field.typeKey(.escape, modifierFlags: [])
         XCTAssertEqual(field.value as? String, "4")
+        XCTAssertEqual(editor.value as? String, originalText, "The second Escape must also leave the source unchanged")
 
         let (grip, outward) = diameterDragCoordinates(in: viewport)
         grip.click(forDuration: 0.2, thenDragTo: outward)
