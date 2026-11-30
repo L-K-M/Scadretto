@@ -25,6 +25,8 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var mirroring = false
     private var ruler: LineRuler?
     private var didResetInitialScroll = false
+    /// Numeric literal ranges of one revision's syntax, found when a scrub first needs them.
+    private var numberRangeCache: (revision: UInt64, ranges: [NSRange])?
     private struct SourceRelationship {
         let scene: UUID
         let token: NSRange
@@ -299,6 +301,33 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     var isComposing: Bool { editor.hasMarkedText() }
+
+    /// The UTF-16 ranges of the numeric literals in the shown text, or none while its syntax
+    /// belongs to another revision.
+    fileprivate var numberRanges: [NSRange] {
+        guard let snapshot, let syntax = currentSyntax, syntax.revision == snapshot.revision else { return [] }
+        if let cache = numberRangeCache, cache.revision == snapshot.revision { return cache.ranges }
+        let ranges = syntax.ranges.compactMap { entry -> NSRange? in
+            guard entry.kind == .number else { return nil }
+            return try? snapshot.buffer.textRange(for: entry.range)
+        }
+        numberRangeCache = (snapshot.revision, ranges)
+        return ranges
+    }
+
+    fileprivate func beginScrub() {
+        sourceDocument?.beginSourceGesture(label: "Change Number")
+    }
+
+    /// Writes one step of a scrub. False when the document refused it.
+    fileprivate func scrub(_ range: NSRange, to text: String) -> Bool {
+        sourceDocument?.changeText([range], replacements: [text], coalescing: false, from: self,
+                                   label: "Change Number") ?? false
+    }
+
+    fileprivate func endScrub() {
+        sourceDocument?.endSourceGesture()
+    }
     /// Called after composed text reaches the document, or after the composition is cancelled.
     var onCompositionFinished: (() -> Void)?
 
@@ -611,6 +640,148 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
 private final class SourceTextView: NSTextView {
     private(set) var updatingComposition = false
     var onCompositionEnd: (() -> Void)?
+
+    /// A Command-drag that scrubs a numeric literal: its current range and text, and the value
+    /// and pointer position the current precision started from.
+    private struct Scrub {
+        var range: NSRange
+        var text: String
+        var model: NumberScrub
+        var origin: CGFloat
+        var precision: NumberScrub.Precision
+    }
+
+    private var scrub: Scrub?
+    /// The literal Command-hover marks as scrubbable.
+    private var scrubbable: NSRange?
+    private static let scrubbableHighlight = NSColor.controlAccentColor.withAlphaComponent(0.22)
+
+    private var controller: SourceWindowController? { delegate as? SourceWindowController }
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.modifierFlags.contains(.command), isEditable, !hasMarkedText(), let controller,
+              let range = numberRange(at: event.locationInWindow) else { return super.mouseDown(with: event) }
+        let text = (string as NSString).substring(with: range)
+        guard let model = NumberScrub(literal: text, allowsNegative: !followsMinusSign(range)) else {
+            return super.mouseDown(with: event)
+        }
+        markScrubbable(nil)
+        controller.beginScrub()
+        scrub = Scrub(range: range, text: text, model: model, origin: convert(event.locationInWindow, from: nil).x,
+                      precision: Self.precision(of: event.modifierFlags))
+        setSelectedRange(range)
+        NSCursor.resizeLeftRight.set()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard var scrub else { return super.mouseDragged(with: event) }
+        NSCursor.resizeLeftRight.set()
+        let x = convert(event.locationInWindow, from: nil).x
+        let precision = Self.precision(of: event.modifierFlags)
+        // A new precision steps on from the value already written, so it does not jump.
+        if precision != scrub.precision,
+           let rebased = NumberScrub(literal: scrub.text, allowsNegative: scrub.model.allowsNegative) {
+            scrub.model = rebased
+            scrub.origin = x
+            scrub.precision = precision
+        }
+        let text = scrub.model.text(afterDragOf: x - scrub.origin, precision: precision)
+        if Double(text) != Double(scrub.text) {
+            // Another change, such as a reload from disk, ends the scrub rather than writing
+            // over it.
+            let current = string as NSString
+            guard NSMaxRange(scrub.range) <= current.length, current.substring(with: scrub.range) == scrub.text,
+                  controller?.scrub(scrub.range, to: text) == true else { return endScrub() }
+            scrub.range.length = text.utf16.count
+            scrub.text = text
+            setSelectedRange(scrub.range)
+        }
+        self.scrub = scrub
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard scrub != nil else { return super.mouseUp(with: event) }
+        endScrub()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // Typing during a scrub would interleave its own undo group with the scrub's.
+        guard scrub == nil else { return }
+        super.keyDown(with: event)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        // A closing window gets no mouse-up, so its scrub ends here.
+        if newWindow == nil, scrub != nil { endScrub() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        updateScrubbable(at: event.locationInWindow, modifiers: event.modifierFlags)
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        guard let window else { return }
+        updateScrubbable(at: window.mouseLocationOutsideOfEventStream, modifiers: event.modifierFlags)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        guard scrub != nil || scrubbable != nil else { return super.cursorUpdate(with: event) }
+        NSCursor.resizeLeftRight.set()
+    }
+
+    private func endScrub() {
+        scrub = nil
+        controller?.endScrub()
+    }
+
+    private static func precision(of modifiers: NSEvent.ModifierFlags) -> NumberScrub.Precision {
+        if modifiers.contains(.shift) { return .coarse }
+        return modifiers.contains(.option) ? .fine : .normal
+    }
+
+    /// Marks the literal under the pointer while Command is held, so it reads as draggable.
+    private func updateScrubbable(at windowPoint: NSPoint, modifiers: NSEvent.ModifierFlags) {
+        let range = scrub == nil && modifiers.contains(.command) && isEditable && !hasMarkedText()
+            ? numberRange(at: windowPoint) : nil
+        markScrubbable(range)
+        if range != nil { NSCursor.resizeLeftRight.set() }
+    }
+
+    private func markScrubbable(_ range: NSRange?) {
+        guard range != scrubbable, let layout = layoutManager else { return }
+        if let scrubbable, NSMaxRange(scrubbable) <= (string as NSString).length {
+            layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: scrubbable)
+        }
+        if let range {
+            layout.addTemporaryAttribute(.backgroundColor, value: Self.scrubbableHighlight, forCharacterRange: range)
+        }
+        scrubbable = range
+    }
+
+    /// The numeric literal drawn under a window point, if any.
+    private func numberRange(at windowPoint: NSPoint) -> NSRange? {
+        guard let controller, let layout = layoutManager, let container = textContainer else { return nil }
+        let point = convert(windowPoint, from: nil)
+        guard visibleRect.contains(point) else { return nil }
+        let inContainer = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layout.glyphIndex(for: inContainer, in: container, fractionOfDistanceThroughGlyph: nil)
+        guard glyph < layout.numberOfGlyphs,
+              layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+                  .contains(inContainer) else { return nil }
+        let index = layout.characterIndexForGlyph(at: glyph)
+        return controller.numberRanges.first { NSLocationInRange(index, $0) }
+    }
+
+    /// Whether a minus sign comes right before the literal, apart from spaces.
+    private func followsMinusSign(_ range: NSRange) -> Bool {
+        let text = string as NSString
+        var index = range.location - 1
+        while index >= 0, text.character(at: index) == 0x20 { index -= 1 }
+        return index >= 0 && text.character(at: index) == 0x2D
+    }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         updatingComposition = true
