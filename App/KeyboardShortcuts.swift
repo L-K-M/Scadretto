@@ -26,6 +26,7 @@ final class KeyboardShortcutsController: NSWindowController {
         Shortcut(section: "Documents", action: "New Window for Document", keys: "⌥⌘N"),
         Shortcut(section: "Editing", action: "Undo", keys: "⌘Z"),
         Shortcut(section: "Editing", action: "Redo", keys: "⇧⌘Z"),
+        Shortcut(section: "Editing", action: "Next Syntax Error", keys: "⌘'"),
         Shortcut(section: "Editing", action: "Find…", keys: "⌘F"),
         Shortcut(section: "Editing", action: "Find and Replace…", keys: "⌥⌘F"),
         Shortcut(section: "Views", action: "Frame Model", keys: "⌘0"),

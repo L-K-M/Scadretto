@@ -124,6 +124,9 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
+        edit.addItem(withTitle: "Next Syntax Error", action: #selector(SourceWindowController.jumpToNextSyntaxError(_:)),
+                     keyEquivalent: "'")
+        edit.addItem(.separator())
         let find = edit.addItem(withTitle: "Find…", action: #selector(NSTextView.performTextFinderAction(_:)),
                                 keyEquivalent: "f")
         find.tag = NSTextFinder.Action.showFindInterface.rawValue

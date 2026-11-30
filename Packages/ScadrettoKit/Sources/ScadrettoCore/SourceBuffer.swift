@@ -21,6 +21,16 @@ public enum SourceError: Error, Equatable, LocalizedError, Sendable {
     }
 }
 
+/// The kind of line separator a source file uses, as a status display names it.
+public enum LineEndingStyle: String, Equatable, Sendable {
+    case lf = "LF"
+    case crlf = "CRLF"
+    case cr = "CR"
+    /// The Unicode line or paragraph separator.
+    case unicode = "Unicode"
+    case mixed = "Mixed"
+}
+
 public struct SourceEdit: Equatable, Sendable {
     public let range: Range<Int>
     public let expected: Data
@@ -198,6 +208,20 @@ public struct SourceBuffer: Equatable, Sendable {
 
     public func lineNumber(atUTF16Offset offset: Int) -> Int {
         lowerBound(in: lineEnds, for: offset, by: \.offset) + 1
+    }
+
+    /// The line separators the file's bytes use, which saving keeps; nil for a single line.
+    public var lineEndingStyle: LineEndingStyle? {
+        func style(_ newline: Newline) -> LineEndingStyle {
+            switch newline {
+            case .lf: .lf
+            case .crlf: .crlf
+            case .cr: .cr
+            case .unicodeLine, .unicodeParagraph: .unicode
+            }
+        }
+        guard let first = lineEnds.first.map({ style($0.convention) }) else { return nil }
+        return lineEnds.allSatisfy { style($0.convention) == first } ? first : .mixed
     }
 
     public var sha256: String {
