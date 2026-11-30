@@ -57,6 +57,34 @@ private func fixture(_ name: String) throws -> Data {
     }
 }
 
+@Test func sparseBoundariesMatchDisplayNormalization() throws {
+    let samples = [
+        "",
+        "\u{FEFF}",
+        "abc",
+        "\u{FEFF}🔧\tCafe\u{301}\r\nnext\rline\nfinal",
+        "a\u{2028}b\u{2029}c",
+        "\r\n\r\n",
+        "🔧🔧🔧",
+        "\u{FEFF}\r\n\u{2028}🔧",
+    ]
+    for source in samples {
+        let bytes = Data(source.utf8)
+        let buffer = try SourceBuffer(bytes: bytes)
+        let expected = String(decoding: bytes.dropFirst(buffer.bomLength), as: UTF8.self)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{2028}", with: "\n")
+            .replacingOccurrences(of: "\u{2029}", with: "\n")
+        #expect(buffer.displayText == expected)
+        #expect(buffer.utf16Length == expected.utf16.count)
+        for byte in 0...buffer.bytes.count {
+            guard let text = try? buffer.textRange(for: byte..<byte) else { continue }
+            #expect(try buffer.byteRange(for: text) == byte..<byte)
+        }
+    }
+}
+
 @Test func invalidEncodingsHaveAnOffset() throws {
     for (file, position) in [("invalid-utf8.scad", 12), ("truncated-utf8.scad", 12), ("utf16-bom.scad", 0)] {
         let invalid = try fixture(file)

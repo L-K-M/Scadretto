@@ -214,13 +214,22 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     /// Shows the document's text. Without a selection, as for an edit made in another window of
     /// the same document, the current selection follows the text around the change.
-    func show(_ snapshot: SourceSnapshot, selecting requested: NSRange?) {
+    /// `patch` carries the exact display-text replacements for a transaction the
+    /// document just applied, so a large file does not need a whole-string diff.
+    func show(_ snapshot: SourceSnapshot, selecting requested: NSRange?, patch: TextPatch? = nil) {
         let firstView = self.snapshot == nil
         if self.snapshot?.revision != snapshot.revision { clearConstellation(keepingPin: true) }
         self.snapshot = snapshot
         mirroring = true
         var selection = requested ?? editor.selectedRange()
-        if !editor.string.utf16.elementsEqual(snapshot.buffer.displayText.utf16) {
+        if let patch, editor.textStorage?.length == patch.baseUTF16Length {
+            for delta in patch.replacements.sorted(by: { $0.range.location > $1.range.location }) {
+                let replacement = NSAttributedString(string: delta.replacement, attributes: editor.typingAttributes)
+                editor.textStorage?.replaceCharacters(in: delta.range, with: replacement)
+            }
+            editor.didChangeText()
+            if requested == nil { selection = Self.follow(selection, through: patch.replacements) }
+        } else if !editor.string.utf16.elementsEqual(snapshot.buffer.displayText.utf16) {
             let change = TextDelta.between(editor.string, snapshot.buffer.displayText)
             if requested == nil { selection = Self.follow(selection, through: change) }
             let replacement = NSAttributedString(string: change.replacement, attributes: editor.typingAttributes)
@@ -245,6 +254,16 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
             return NSRange(location: selection.location + inserted - change.range.length, length: selection.length)
         }
         return NSRange(location: change.range.location + inserted, length: 0)
+    }
+
+    /// Follows a selection through every replacement of a transaction, in the
+    /// order the document applied them.
+    private static func follow(_ selection: NSRange, through changes: [TextDelta]) -> NSRange {
+        var result = selection
+        for change in changes.sorted(by: { $0.range.location < $1.range.location }) {
+            result = follow(result, through: change)
+        }
+        return result
     }
 
     /// Recent macOS releases lay the line-number ruler over the clip view and inset its content
@@ -616,7 +635,29 @@ private final class SourceTextView: NSTextView {
     }
 }
 
-private struct TextDelta {
+/// The display-text replacements for one committed transaction, in the
+/// coordinates of the text the editor held before the transaction. Built by
+/// the document from the same `SourceEdit`s it applied, so the editor can be
+/// patched without comparing the whole file.
+struct TextPatch {
+    let baseUTF16Length: Int
+    let replacements: [TextDelta]
+
+    init?(from edits: [SourceEdit], in snapshot: SourceSnapshot) {
+        let buffer = snapshot.buffer
+        var deltas: [TextDelta] = []
+        for edit in edits where edit.expected != edit.replacement {
+            guard let range = try? buffer.textRange(for: edit.range) else { continue }
+            let replacement = String(decoding: edit.replacement, as: UTF8.self).normalizedEditorSeparators
+            deltas.append(TextDelta(range: range, replacement: replacement))
+        }
+        guard !deltas.isEmpty else { return nil }
+        baseUTF16Length = buffer.utf16Length
+        replacements = deltas.sorted(by: { $0.range.location < $1.range.location })
+    }
+}
+
+struct TextDelta {
     let range: NSRange
     let replacement: String
 
