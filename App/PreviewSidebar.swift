@@ -460,7 +460,7 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
             field.stringValue = originalFieldValue
         }
         self.originalFieldValue = nil
-        field.window?.makeFirstResponder(nil)
+        field.abortEditing()
         showMessage(inspection?.detail ?? "")
         return true
     }
