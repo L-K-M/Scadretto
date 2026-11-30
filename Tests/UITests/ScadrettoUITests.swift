@@ -3,6 +3,31 @@ import XCTest
 
 final class ScadrettoUITests: XCTestCase {
     @MainActor
+    func testKeyboardShortcutsWindowIsSearchable() throws {
+        let app = launch()
+        defer { app.terminate() }
+        choose("Keyboard Shortcuts", from: "Help", in: app)
+        let window = app.windows["Keyboard Shortcuts"]
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        func shortcutLabel(_ text: String) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", text, text)).firstMatch
+        }
+        XCTAssertTrue(shortcutLabel("Frame Model").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(shortcutLabel("Hold Space").exists)
+
+        let search = window.searchFields["shortcutSearch"]
+        search.click()
+        search.typeText("comparison")
+        XCTAssertEqual(search.value as? String, "comparison")
+        XCTAssertTrue(shortcutLabel("Pin Comparison Cut").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(shortcutLabel("Frame Model").exists, "Nonmatching shortcuts should be hidden")
+
+        search.typeKey("a", modifierFlags: .command)
+        search.typeText("not-a-shortcut")
+        XCTAssertTrue(shortcutLabel("No matching shortcuts").waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testBothWorkspaceDividersResize() throws {
         let app = launch()
         defer { app.terminate() }
