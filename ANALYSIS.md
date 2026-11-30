@@ -1,8 +1,36 @@
-# Scadretto design and implementation audit
+# Scadretto analysis and backlog
 
-Review date: 2026-12-01. Baseline: `8c3ea92` (v0.1.1), current `origin/main`.
-This document is the Step 1 design record. No application code was changed during
-the review. Other agents' branches and pull requests were not inspected.
+Review date: 2026-12-01. Baseline reviewed: `8c3ea92` (v0.1.1).
+This document consolidates the read-only `tmp.md` audit and the implementation
+work that followed it. Completed items are summarized once, then removed from
+the active backlog. Remaining entries include evidence, impact, a proposed
+approach and an acceptance check so an LLM can pick them up directly.
+
+## Completed in this audit
+
+- **Binary STL export.** File > Export STL writes the current accepted
+  world-space mesh as deterministic little-endian binary STL. It validates the
+  exact float32 coordinates that will be stored, rejects degenerate or invalid
+  facets, writes atomically, defaults beside the source and disables itself for
+  pending, stale, failed or empty previews. Package tests and a focused UI test
+  cover format, precision, source fidelity and menu state. PR #143, merged as
+  `ef6b7f4`.
+- **macOS app icon.** Added all ten app-icon slots, an editable SVG master, a
+  deterministic renderer, orphan/staleness checks, CI bundle assertions and a
+  packaging gate. The icon is a mint-and-amber isometric source cube. PR #140,
+  merged as `66cf3b2`.
+- **Searchable shortcut guide.** Help > Keyboard Shortcuts documents the
+  existing commands and gestures, filters as you type and handles no results.
+  A focused UI test covers opening, searching and filtering. PR #148, merged as
+  `1621f04`.
+
+Deferred review suggestions: the final icon reviews suggested a larger
+transparent macOS icon margin and clearer wording about local renderer
+version sensitivity. Both are minor polish items left for a follow-up after
+two consecutive minor-only review rounds.
+
+The original `tmp.md` remains in Git history as the complete Step 1 record.
+Other agents' branches and pull requests were not used for this audit.
 
 ## What is already strong
 
@@ -30,14 +58,36 @@ fixtures and do not establish large-document or cold-start behavior.
 - Reviewed the app shell, document lifecycle, preview scheduling, source editor,
   inspector, viewport, shaders, worker transport, source transactions, edit
   planner and their tests.
-- Ran `swift test --package-path Packages/ScadrettoKit`: passed, 31 tests in the
-  final suite, including the live-worker tests using the checked runtime.
+- Ran `swift test --package-path Packages/ScadrettoKit`: all discovered tests
+  passed, including the live-worker tests using the checked runtime.
 - Built the current app with the shared `Scadretto` scheme: succeeded.
 - Inspected the running app's accessibility/layout tree at its default 1120 x
   690 window size. The source pane is 310 pt, the inspector 200 pt, and the
   viewport receives the remainder. The inspector is hidden until selection.
 - Reviewed existing UI evidence screenshots. No new trackpad, Retina, VoiceOver
   speech or clean-install test was performed in this review.
+
+Implementation verification added during this audit:
+
+- `swift test --package-path Packages/ScadrettoKit` passed after the STL
+  precision fix, including a regression that fails when double-precision
+  vertices collapse into a degenerate float32 facet.
+- The focused export UI test passed on the final code: it reparses a binary
+  STL, checks 12 triangles, verifies unchanged source bytes and checks that a
+  stale preview disables export.
+- The shortcut-guide UI test passed for opening, live search, hidden
+  nonmatches and the no-results state.
+- The icon build produced `AppIcon.icns` and `CFBundleIconFile = AppIcon`.
+  `Scripts/render-app-icon --check` passed, and a temporary orphan PNG was
+  correctly rejected. Shell syntax and ShellCheck passed for the changed
+  scripts.
+- `Scripts/verify-engine` passed locally against the pinned worker and
+  reference runtime.
+
+At consolidation, the PR repository checks and completed GLM reviews had
+passed. The macOS pinned-engine CI jobs were still queued when the PRs merged;
+the equivalent pinned-engine verification passed locally. A post-merge icon
+review was also still running.
 
 ## Priority and confidence
 
@@ -189,27 +239,6 @@ memory growth or weakened process isolation.
 
 ## C. Missing workflows
 
-### C1. P1: no STL export
-
-Evidence: the File menu offers New, Open, New Window, Close, Save, Save As and
-Revert only (`ScadrettoApp.swift:90`). There is no export action anywhere in
-the app or package.
-
-Impact: Scadretto can author a printable model but cannot directly deliver the
-most common CAD interchange artifact. Users must reopen the source in another
-OpenSCAD tool, which breaks the promise of a self-contained visual workflow.
-
-Proposal: add File > Export STL… for the current accepted mesh. Encode binary
-STL from the world-space float64 positions, with little-endian headers and
-facet normals. Disable the command for pending, failed, stale, empty and 2D
-results. Write atomically and report errors. Default the filename from the
-document name and preserve the source file untouched.
-
-Acceptance: unit tests verify the binary layout, triangle count, normals,
-winding, empty/invalid input and large coordinates. A UI test exports a cube
-and reparses it, confirms 12 triangles and verifies the `.scad` bytes did not
-change. No stale preview can be exported.
-
 ### C2. P2: no image or viewport snapshot export
 
 Evidence: there is no snapshot/export menu action or renderer readback API.
@@ -332,20 +361,6 @@ the accessible canonical commands.
 Acceptance: every view command is reachable by pointer, keyboard and VoiceOver;
 the HUD does not obscure the model at the minimum window size.
 
-### D3. P2: no visible keyboard-shortcut help
-
-Evidence: standard views use Command-1 through Command-7, but there is no Help
-menu shortcut list or in-app discoverability for gestures, Space compare,
-Option constellation or Escape cancellation.
-
-Impact: the app's best features are easy to miss.
-
-Proposal: add a searchable keyboard shortcuts window and a concise first-run
-gesture guide. Include trackpad mappings and accessibility alternatives.
-
-Acceptance: a new user can complete selection, dimension editing, compare and
-cancel using only documented controls.
-
 ### D4. P2: the empty state has no guidance
 
 Evidence: a new document opens with an empty editor, an empty model status and
@@ -404,22 +419,6 @@ Acceptance: a VoiceOver user can select an occurrence, inspect and edit a
 property, compare revisions and recover from an error without the mouse.
 
 ## E. Visual design and macOS fit
-
-### E1. P1: the app icon setting points at a missing asset catalog
-
-Evidence: both build configurations set `ASSETCATALOG_COMPILER_APPICON_NAME =
-AppIcon` (`project.pbxproj:371`, `project.pbxproj:518`), but the repository has
-no asset catalog or `AppIcon.appiconset` resource.
-
-Impact: the app uses a generic icon in Finder, the Dock, Launchpad and switcher,
-which undermines an otherwise polished product.
-
-Proposal: add a complete macOS app-icon set with a distinctive, simple mark
-that reads at 16 px. Include editable vector source and a packaging check that
-fails if the icon is absent.
-
-Acceptance: all required sizes are present; the built bundle contains the
-icon; it remains legible in light and dark appearances and at 16 px.
 
 ### E2. P2: viewport shading is functional but visually flat
 
@@ -559,19 +558,16 @@ rendering, display scale and theme differences are handled explicitly.
 
 ## H. Recommended implementation sequence
 
-1. C1/E1: deliver STL export and the missing app icon. These close the largest
-   everyday product gaps with bounded risk.
-2. A1/A3: bound descendant/log cleanup and establish explicit large-source
-   limits after measurement.
-3. D1/D4/D2: improve the default layout, empty state and view-command
-   discoverability.
-4. B1/B2/G1: measure and optimize large-source/large-mesh behavior before adding
-   caches.
-5. E2/E3: improve viewport depth cues and spatial orientation while protecting
+1. D1/D4/D2: improve the default layout, empty state and view-command
+   discoverability, first checking whether concurrent work has already landed
+   any of these pieces.
+2. A1/A3/B1/G1: measure and bound large-source behavior, descendant cleanup and
+   main-thread syntax painting.
+3. B2/B3/G1: profile large meshes and outlines, then optimize the measured
+   bottlenecks before adding caches.
+4. E2/E3: improve viewport depth cues and spatial orientation while protecting
    frame pacing.
-6. C4/C5/C6 and the remaining P3 ideas: pursue as separately designed projects.
+5. C4/C5/C6 and the remaining P3 ideas: pursue as separately designed projects.
 
-The first two groups are good candidates for independent pull requests. The
-larger items should remain in `ANALYSIS.md` with their evidence, acceptance
-checks and explicit prerequisites rather than being folded into an
-unfocused overhaul.
+Keep each implementation in a focused pull request with regression coverage.
+Do not fold larger items into an unfocused overhaul.
