@@ -330,6 +330,7 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
     private let fieldRow = NSStackView()
     private let detail = NSTextField(wrappingLabelWithString: "")
     private var inspection: DiameterInspection?
+    private var originalFieldValue: String?
     /// The selection and property VoiceOver last heard about, so a refresh of the same
     /// selection after an evaluation stays quiet.
     private var announcedSelection: (title: String, property: String)?
@@ -447,7 +448,23 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
     }
 
     func controlTextDidBeginEditing(_ notification: Notification) {
-        (notification.userInfo?["NSFieldEditor"] as? NSTextView)?.allowsUndo = false
+        guard let fieldEditor = notification.userInfo?["NSFieldEditor"] as? NSTextView else { return }
+        fieldEditor.allowsUndo = false
+        originalFieldValue = field.stringValue
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        if let originalFieldValue {
+            field.stringValue = originalFieldValue
+        }
+        self.originalFieldValue = nil
+        showMessage(inspection?.detail ?? "")
+        return true
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        originalFieldValue = nil
     }
 
     @objc private func commit() { onCommit?(field.stringValue) }

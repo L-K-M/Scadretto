@@ -1447,6 +1447,13 @@ final class ScadrettoUITests: XCTestCase {
                        "The diameter field must enable once the literal is verified")
         XCTAssertEqual(field.value as? String, "4")
 
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText("9")
+        field.typeKey(.escape, modifierFlags: [])
+        XCTAssertEqual(field.value as? String, "4", "Escape must restore the accepted value")
+        XCTAssertEqual(editor.value as? String, originalText, "Escape must not change the source")
+
         let (grip, outward) = diameterDragCoordinates(in: viewport)
         grip.click(forDuration: 0.2, thenDragTo: outward)
         waitForText("hole_d = 5;", in: editor)
