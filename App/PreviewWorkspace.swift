@@ -201,7 +201,7 @@ final class PreviewWorkspace {
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: stateCard.centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: stateCard.centerYAnchor),
-            stack.widthAnchor.constraint(lessThanOrEqualTo: stateCard.widthAnchor, constant: -40),
+            stack.widthAnchor.constraint(equalTo: stateCard.widthAnchor, constant: -40),
             stateMessage.widthAnchor.constraint(equalTo: stack.widthAnchor),
             stateAction.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
         ])
