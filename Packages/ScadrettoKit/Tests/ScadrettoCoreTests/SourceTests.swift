@@ -168,3 +168,12 @@ private func fixture(_ name: String) throws -> Data {
     #expect(document.revision == 6)
     #expect(peer.revision == 0)
 }
+
+@Test func lineEndingStyleNamesTheFilesSeparators() throws {
+    #expect(try SourceBuffer(bytes: Data("cube(1);".utf8)).lineEndingStyle == nil)
+    #expect(try SourceBuffer(bytes: Data("a();\nb();\n".utf8)).lineEndingStyle == .lf)
+    #expect(try SourceBuffer(bytes: Data("\u{FEFF}a();\r\nb();\r\n".utf8)).lineEndingStyle == .crlf)
+    #expect(try SourceBuffer(bytes: Data("a();\rb();".utf8)).lineEndingStyle == .cr)
+    #expect(try SourceBuffer(bytes: Data("a();\u{2028}b();".utf8)).lineEndingStyle == .unicode)
+    #expect(try SourceBuffer(bytes: Data("a();\r\nb();\nc();".utf8)).lineEndingStyle == .mixed)
+}

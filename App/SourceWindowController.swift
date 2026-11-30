@@ -18,7 +18,17 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let editor = SourceTextView(usingTextLayoutManager: false)
     private let scroll = NSScrollView()
     private let split = NSSplitView()
-    private let status = NSTextField(labelWithString: "")
+    /// The bottom bar: caret position, the file's encoding and line endings, and its syntax errors.
+    private let status = NSStackView()
+    private let caretStatus = NSTextField(labelWithString: "")
+    private let formatStatus = NSTextField(labelWithString: "")
+    private let syntaxStatus = NSButton(title: "", target: nil, action: nil)
+    /// Syntax error ranges of the shown revision, in text offsets, for Next Syntax Error.
+    private var syntaxErrorRanges: [NSRange] = []
+    private var syntaxUnavailable = false
+    private var formatCache: (revision: UInt64, text: String)?
+    /// Counting characters for the caret column stops here; a longer prefix counts UTF-16 units.
+    private static let columnCountLimit = 10_000
     private let parser = SyntaxParser()
     private var parseTask: Task<Void, Never>?
     private var snapshot: SourceSnapshot?
@@ -82,9 +92,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         scroll.verticalRulerView = ruler
         self.ruler = ruler
 
-        status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        status.textColor = .secondaryLabelColor
-        status.setAccessibilityIdentifier("statusArea")
+        configureStatusBar()
         let content = NSView()
         window.contentView = content
         split.isVertical = true
@@ -393,6 +401,88 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         if !mirroring && !editor.updatingComposition && !editor.hasMarkedText() {
             sourceDocument?.endTypingGroup()
         }
+        refreshStatus()
+    }
+
+    private func configureStatusBar() {
+        status.orientation = .horizontal
+        status.spacing = 14
+        status.alignment = .centerY
+        status.setAccessibilityElement(true)
+        status.setAccessibilityRole(.group)
+        status.setAccessibilityLabel("Status")
+        status.setAccessibilityIdentifier("statusArea")
+        for label in [caretStatus, formatStatus] {
+            label.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+            label.textColor = .secondaryLabelColor
+            label.lineBreakMode = .byTruncatingTail
+            status.addArrangedSubview(label)
+        }
+        caretStatus.setAccessibilityIdentifier("caretStatus")
+        formatStatus.setAccessibilityIdentifier("formatStatus")
+        syntaxStatus.bezelStyle = .inline
+        syntaxStatus.controlSize = .small
+        syntaxStatus.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+        syntaxStatus.imagePosition = .imageLeading
+        syntaxStatus.contentTintColor = .systemRed
+        syntaxStatus.target = self
+        syntaxStatus.action = #selector(jumpToNextSyntaxError(_:))
+        syntaxStatus.toolTip = "Go to the next syntax error (⌘')"
+        syntaxStatus.setAccessibilityIdentifier("syntaxErrors")
+        syntaxStatus.isHidden = true
+        status.addArrangedSubview(syntaxStatus)
+        status.detachesHiddenViews = true
+    }
+
+    /// Shows where the caret is, how much is selected, the encoding and line endings saving
+    /// keeps, and the syntax error count.
+    private func refreshStatus() {
+        let text = editor.string as NSString
+        let selection = editor.selectedRange()
+        if let buffer = snapshot?.buffer, NSMaxRange(selection) <= text.length {
+            let lineStart = text.lineRange(for: NSRange(location: selection.location, length: 0)).location
+            let prefix = selection.location - lineStart
+            let column = prefix > Self.columnCountLimit ? prefix
+                : text.substring(with: NSRange(location: lineStart, length: prefix)).count
+            var caret = "Ln \(buffer.lineNumber(atUTF16Offset: selection.location)), Col \(column + 1)"
+            if selection.length > 0 {
+                let count = selection.length > Self.columnCountLimit ? selection.length
+                    : text.substring(with: selection).count
+                caret += " · \(count) selected"
+            }
+            if caretStatus.stringValue != caret { caretStatus.stringValue = caret }
+        }
+        if let snapshot {
+            if formatCache?.revision != snapshot.revision {
+                var format = snapshot.buffer.bomLength > 0 ? "UTF-8 with BOM" : "UTF-8"
+                if let endings = snapshot.buffer.lineEndingStyle { format += " · \(endings.rawValue)" }
+                formatCache = (snapshot.revision, format)
+            }
+            let format = syntaxUnavailable ? "Syntax highlighting unavailable" : formatCache?.text ?? ""
+            if formatStatus.stringValue != format { formatStatus.stringValue = format }
+        }
+        let errors = syntaxErrorRanges.count
+        syntaxStatus.isHidden = errors == 0
+        syntaxStatus.title = errors == 1 ? "1 syntax error" : "\(errors) syntax errors"
+        syntaxStatus.setAccessibilityLabel(syntaxStatus.title + ". Go to the next one.")
+    }
+
+    /// Selects the first syntax error after the caret, wrapping to the first in the file.
+    @objc func jumpToNextSyntaxError(_ sender: Any?) {
+        guard !syntaxErrorRanges.isEmpty, !isComposing else { return NSSound.beep() }
+        let caret = NSMaxRange(editor.selectedRange())
+        let next = syntaxErrorRanges.first { $0.location >= caret && $0 != editor.selectedRange() }
+            ?? syntaxErrorRanges[0]
+        guard NSMaxRange(next) <= (editor.string as NSString).length else { return }
+        window?.makeFirstResponder(editor)
+        editor.setSelectedRange(next)
+        editor.scrollRangeToVisible(next)
+        editor.showFindIndicator(for: next)
+    }
+
+    @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(jumpToNextSyntaxError(_:)) { return !syntaxErrorRanges.isEmpty }
+        return true
     }
 
     func finishComposition() {
@@ -667,7 +757,8 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
                 onSyntaxReady?()
             } catch {
                 guard !Task.isCancelled, self?.snapshot?.revision == snapshot.revision else { return }
-                self?.status.stringValue = "Syntax highlighting unavailable"
+                self?.syntaxUnavailable = true
+                self?.refreshStatus()
             }
         }
     }
@@ -705,7 +796,11 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
                 break
             }
         }
-        status.stringValue = errors == 0 ? "UTF-8" : "\(errors) syntax \(errors == 1 ? "error" : "errors")"
+        syntaxUnavailable = false
+        syntaxErrorRanges = syntax.ranges.compactMap { entry in
+            entry.kind == .error ? (try? buffer.textRange(for: entry.range)) : nil
+        }
+        refreshStatus()
     }
 }
 

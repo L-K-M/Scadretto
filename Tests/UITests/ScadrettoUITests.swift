@@ -90,6 +90,35 @@ final class ScadrettoUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
     }
 
+    /// The status bar follows the caret, names the file's line endings, and its syntax error
+    /// count jumps to the error.
+    @MainActor
+    func testStatusBarShowsCaretLineEndingsAndJumpsToSyntaxErrors() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Status Bar.scad")
+        try Data("cube(1);\r\nsphere(2);\r\ncylinder(h = ;\r\n".utf8).write(to: url)
+        let editor = open(url, in: app)
+        let caret = app.staticTexts["caretStatus"].firstMatch
+        waitForText("UTF-8 · CRLF", in: app.staticTexts["formatStatus"].firstMatch, timeout: 8)
+        let errors = app.buttons["syntaxErrors"].firstMatch
+        XCTAssertTrue(errors.waitForExistence(timeout: 8))
+        XCTAssertEqual(errors.title, "1 syntax error")
+
+        editor.click()
+        editor.typeKey(.upArrow, modifierFlags: .command)
+        waitForText("Ln 1, Col 1", in: caret)
+        editor.typeKey(.downArrow, modifierFlags: [])
+        editor.typeKey(.rightArrow, modifierFlags: .command)
+        waitForText("Ln 2, Col 11", in: caret)
+
+        errors.click()
+        waitForText("selected", in: caret)
+        XCTAssertTrue((caret.value as? String)?.hasPrefix("Ln 3") == true, "Expected the error on line 3, got \(caret.value ?? "nothing")")
+    }
+
     @MainActor
     func testBothWorkspaceDividersResize() throws {
         let app = launch()
