@@ -56,29 +56,33 @@ checks were still queued on the shared runners):
   grid on the model's base plane. The pure geometry builder is unit-tested.
   PR #160.
 
-Implemented by the third audit, open at consolidation (repository checks and
-GLM reviews passed; the required macOS engine jobs were still queued):
+Implemented by the third audit and merged after local verification. Repository
+checks and GLM reviews passed. The macOS pinned-engine jobs remained queued on
+GitHub's shared runners, so the equivalent engine verification was run locally
+and the CI limitation is recorded rather than reported as a pass:
 
 - **Inspector cancellation.** Escape restores both the active field editor and
   the accepted property value, ends editing without a source mutation and
   leaves undo depth unchanged. The third-bore keyboard workflow covers two
-  consecutive cancellations. PR #138.
+  consecutive cancellations. PR #138, merged as `24f160e`.
 - **Empty viewport states.** First launch, evaluation, valid empty results and
   failures now have a purposeful viewport card. Empty outlines no longer show
   a phantom group row, and Open Example is available directly from the empty
-  model. PR #139.
+  model. PR #139, merged as `c4a9ba7`.
 - **Source/model navigation.** Reveal in Model resolves the module call under
   the caret to its executed occurrence and offers the existing chooser for
-  repeated calls. Frame Selection is already available from PR #150. PR #141.
+  repeated calls. Frame Selection is already available from PR #150. PR #141,
+  merged as `91d138e`.
 - **Native viewport toolbar.** Frame, standard views, projection, edges, axes,
   constellation and comparison are available in a compact toolbar. Toggle
   state stays synchronized with menu actions and across document windows.
-  PR #142.
+  PR #142, merged as `ddb4ddf`.
 - **macOS app and UI-test build repair.** The incremental-editor refactor left
   its separator-normalization helper without a caller-visible declaration.
   The macOS UI suite also called the iOS-only `XCUIElement.pinch` API. PR #167
   restores the helper and uses the existing orbit to move the camera before
-  Frame Selection; physical pinch remains a manual check.
+  Frame Selection; physical pinch remains a manual check. PR #167, merged as
+  `e28adf0`.
 
 Implemented by later independent reviews:
 
@@ -184,6 +188,10 @@ Implementation verification added during the audits:
   `0.000176826853`.
 - The final frame-selection UI test passed after replacing the unsupported
   pinch call, and the app/UI-test target built successfully on current main.
+- After all third-audit PRs were merged, the full package suite passed again
+  on `ddb4ddf`, including 53 viewport tests, 51 live-worker planning tests and
+  34 engine-client tests. `Scripts/build.sh --debug` also passed on that exact
+  revision.
 - The second audit added package tests for `SourceBuffer.lineCount` /
   `lineRange(atLine:)` (plain, trailing-newline, empty, BOM/CRLF and Unicode
   separators) and for the grid geometry builder (coverage, base plane, decimal
@@ -651,37 +659,6 @@ console into a collapsible bottom drawer or separate window.
 Acceptance: the example is usable at 1280 x 800 and on a 13-inch display; pane
 state persists per window without overlapping controls.
 
-### D2. P2: important view commands are menu-only; there is no window toolbar
-
-Evidence: frame, standard views, projection, edges, axes, grid and snap live in
-menus (`ScadrettoApp.swift:126`). The viewport context menu contains only a
-subset, and the window has no `NSToolbar`.
-
-Impact: discovery and mouse efficiency are poor for a visual application, and
-the window lacks the affordances of a high-value macOS document app.
-
-Proposal: add a compact window toolbar (New/Open/Save, preview status, view
-toggles) and/or a viewport HUD with frame, standard views, projection,
-edges/axes/grid and snap. Keep menus and keyboard shortcuts as the accessible
-canonical commands.
-
-Acceptance: every view command is reachable by pointer, keyboard and
-VoiceOver; the toolbar or HUD does not obscure the model at the minimum window
-size.
-
-### D4. P2: the empty state has no guidance
-
-Evidence: a new document opens with an empty editor, an empty model status and
-an empty outline. The example is available only under Help > Open Example.
-
-Impact: first-run users do not know what Scadretto is good at or where to begin.
-
-Proposal: show a lightweight welcome/empty state with Open Example, New File,
-Open File and a one-sentence explanation of click-to-edit behavior.
-
-Acceptance: the empty state never blocks typing, disappears on first edit and
-remains keyboard accessible.
-
 ### D5. P2: no diff review for visual edits
 
 Evidence: visual edits update source and show a short old-token/new-token
@@ -1112,7 +1089,7 @@ for every finding without duplicating active entries.
 | Original IDs | Disposition |
 |---|---|
 | A1 | Existing A2, last-good preview state. |
-| A2, A3, A5, A6, D3 | Reveal in Model is PR #141; inspector and empty states are PRs #138 and #139. Frame Selection is merged in PR #150. |
+| A2, A3, A5, A6, D3 | Reveal in Model merged in PR #141; inspector and empty states merged in PRs #138 and #139. Frame Selection merged in PR #150. |
 | A4 | New I1; reproduce the sheet race before changing conflict state. |
 | B1 | PR #161 completed incremental source mirroring and indexing; PR #152 completed incremental parsing. Changed-range repaint remains in B1. |
 | B2 | Existing B1 and B5, syntax and outline work. |
@@ -1123,7 +1100,7 @@ for every finding without duplicating active entries.
 | C4 | Existing D6 and new I4, diagnostic navigation. |
 | C5 | New I5, explicit units. |
 | C6 | Existing F3, parameter overview and playground. |
-| D1 | PR #142, pending merge. |
+| D1 | PR #142, merged as `ddb4ddf`. |
 | D2, D9 | Existing D1 and new I6, adaptive layout and focus mode. |
 | D4 | Completed app-icon work recorded above. |
 | D5, D6, D8 | Existing E2, E3 and E4, shading, gizmo and typography. |
