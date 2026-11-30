@@ -227,7 +227,7 @@ final class PreviewWorkspace {
         } else if case .failure(let reason)? = phase {
             content = ("Preview unavailable", reason, .retry)
         } else if case .outcome(.empty, _)? = phase {
-            content = ("No solid geometry", "This evaluation completed without a visible 3D solid.", nil)
+            content = ("No solid geometry", "This evaluation completed without a visible 3D solid.", .openExample)
         } else if case .evaluating? = phase {
             content = ("Evaluating model", "Your source stays editable while the worker runs.", nil)
         } else {
