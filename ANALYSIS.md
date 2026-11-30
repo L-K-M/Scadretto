@@ -1284,7 +1284,7 @@ stepper changes are one undo entry and respect the property constraint.
 ### J9. P3: the ruler is fixed-width and the status has no cursor position
 
 Evidence: `LineRuler.ruleThickness` is a fixed 54 pt
-(`SourceWindowController.swift:699`), and the source status alternates between
+(`SourceWindowController.swift:708`), and the source status alternates between
 the encoding and a syntax-error count (`SourceWindowController.swift:607`).
 
 Impact: five-digit line numbers can clip, and there is no line/column readout.
