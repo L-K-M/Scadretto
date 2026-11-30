@@ -12,7 +12,7 @@ import ScadrettoCore
         _ = try await process.run(executable: worker, request: directory.appending(path: "request.json"),
                                   environment: ["PATH": "/bin:/usr/bin"], limits: EngineWorkerLimits())
         Issue.record("A signaled child returned successfully")
-    } catch EngineFailure.crashed(let signal, _) {
+    } catch EngineFailure.crashed(let signal, _, _) {
         #expect(signal == 15)
     }
 }

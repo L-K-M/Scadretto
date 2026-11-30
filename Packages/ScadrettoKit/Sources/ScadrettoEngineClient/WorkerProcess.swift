@@ -8,7 +8,8 @@ public enum EngineFailure: Error, LocalizedError, Sendable {
     case timedOut
     case memoryLimit(peakBytes: UInt64)
     case memoryPressure(peakBytes: UInt64)
-    case crashed(signal: Int32, log: String)
+    /// The worker ended from a signal; `logTruncated` says it wrote more than `log` keeps.
+    case crashed(signal: Int32, log: String, logTruncated: Bool)
 
     public var errorDescription: String? {
         switch self {
@@ -18,7 +19,7 @@ public enum EngineFailure: Error, LocalizedError, Sendable {
         case .timedOut: "The preview exceeded the evaluation time limit."
         case .memoryLimit(let peakBytes): "The preview exceeded its memory budget at \(Self.megabytes(peakBytes)) MB."
         case .memoryPressure(let peakBytes): "macOS reported critical memory pressure. The worker used \(Self.megabytes(peakBytes)) MB."
-        case .crashed(let signal, _): "The OpenSCAD worker ended unexpectedly (signal \(signal))."
+        case .crashed(let signal, _, _): "The OpenSCAD worker ended unexpectedly (signal \(signal))."
         }
     }
 
@@ -145,7 +146,9 @@ actor WorkerProcess {
         let exit = await withCheckedContinuation { waiter = $0 }
         let log = await logReader.value
         if let stopReason { throw stopReason.failure(peak: peakBytes) }
-        if exit.signaled { throw EngineFailure.crashed(signal: exit.status, log: log.text) }
+        if exit.signaled {
+            throw EngineFailure.crashed(signal: exit.status, log: log.text, logTruncated: log.truncated)
+        }
         return WorkerReport(exitCode: exit.status, log: log.text, logTruncated: log.truncated, peakBytes: peakBytes,
                             elapsed: begin.duration(to: .now))
     }

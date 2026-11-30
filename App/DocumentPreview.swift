@@ -392,9 +392,14 @@ final class DocumentPreview {
                 onUpdate?(.outcome(evaluation.outcome, prepared.geometry))
             } catch {
                 guard let self, currentID == id, !Task.isCancelled else { return }
-                if case EngineFailure.crashed(_, let logs) = error { log = logs }
-                else { log = error.localizedDescription }
-                logTruncated = false
+                // A crash's output is what the log window exists for, cut or not.
+                if case EngineFailure.crashed(_, let logs, let truncated) = error {
+                    log = logs
+                    logTruncated = truncated
+                } else {
+                    log = error.localizedDescription
+                    logTruncated = false
+                }
                 onUpdate?(.failure(error.localizedDescription))
             }
         }
