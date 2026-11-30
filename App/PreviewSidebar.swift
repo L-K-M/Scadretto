@@ -403,7 +403,9 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
         // Without a selection even a single property needs an explicit choice.
         choices.isHidden = inspection.choices.isEmpty
             || (inspection.choices.count == 1 && inspection.selectedChoice != nil)
-        choices.isEnabled = true
+        // The popup chooses the target property, so it is editable exactly when
+        // the value field is. A stale scene or an active composition disables both.
+        choices.isEnabled = inspection.writable
         choices.selectItem(at: inspection.selectedChoice ?? -1)
         for (label, text) in [(title, inspection.title), (binding, inspection.binding),
                               (scope, inspection.scope), (detail, inspection.detail)] {
