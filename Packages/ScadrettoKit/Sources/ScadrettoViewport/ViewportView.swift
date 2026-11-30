@@ -142,6 +142,7 @@ public final class ViewportView: MTKView {
     private let caliper = CaliperOverlay(frame: .zero)
     private var receiptTask: Task<Void, Never>?
     private let comparisonOverlay = ComparisonCutOverlay(frame: .zero)
+    private let orientationGizmo = ViewportOrientationGizmo(frame: .zero)
     private var comparison: Comparison?
     private var comparisonBounds: ViewportBounds?
     private var comparisonOrigin = SIMD3<Double>.zero
@@ -229,6 +230,10 @@ public final class ViewportView: MTKView {
         comparisonOverlay.onTogglePin = { [weak self] in self?.toggleComparisonPin() }
         comparisonOverlay.onDismiss = { [weak self] in self?.dismissComparison() }
         addSubview(comparisonOverlay)
+        orientationGizmo.onSelect = { [weak self] view in self?.setStandardView(view) }
+        orientationGizmo.frame = CGRect(x: 12, y: 12, width: 88, height: 88)
+        orientationGizmo.camera = camera
+        addSubview(orientationGizmo)
     }
 
     @available(*, unavailable, message: "Create ViewportView with init(device:library:frame:)")
@@ -242,6 +247,7 @@ public final class ViewportView: MTKView {
 
     public override func layout() {
         super.layout()
+        orientationGizmo.frame = CGRect(x: 12, y: 12, width: 88, height: 88)
         if !hasAutoFramed { frameAll() }
     }
 
@@ -301,6 +307,15 @@ public final class ViewportView: MTKView {
         hasAutoFramed = true
     }
 
+    /// Frames a subset of the scene, such as the selected occurrence, keeping
+    /// the camera's orientation and projection mode. A degenerate selection is
+    /// ignored so the current view is left alone.
+    public func frameSelection(_ selection: ViewportBounds) {
+        guard bounds.width > 0, bounds.height > 0, selection.radius > 0 else { return }
+        camera.frameAll(selection, aspect: boundsAspect)
+        hasAutoFramed = true
+    }
+
     /// Aims the camera along a standard view direction, keeping the current
     /// center and zoom.
     public func setStandardView(_ view: ViewportStandardView) {
@@ -333,6 +348,7 @@ public final class ViewportView: MTKView {
     }
 
     private func projectionDidChange() {
+        orientationGizmo.camera = camera
         clearCaliper()
         pressedFrame = nil
         cancelHandleDrag()

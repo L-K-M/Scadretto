@@ -135,6 +135,10 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
 
         let view = addMenu("View", to: menu)
         view.addItem(withTitle: "Frame Model", action: #selector(ScadrettoDocument.frameModel(_:)), keyEquivalent: "0")
+        let frameSelection = view.addItem(withTitle: "Frame Selection",
+                                          action: #selector(ScadrettoDocument.frameSelection(_:)),
+                                          keyEquivalent: "0")
+        frameSelection.keyEquivalentModifierMask = [.command, .option]
         let standard = addMenu("Standard Views", to: view)
         for (index, direction) in ViewportStandardView.allCases.enumerated() {
             standard.addItem(withTitle: direction.rawValue.capitalized,
