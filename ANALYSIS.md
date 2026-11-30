@@ -1,7 +1,7 @@
 # Scadretto analysis and backlog
 
-Review dates: 2026-11-30 and 2026-12-01. Baseline reviewed: `8c3ea92` (v0.1.1).
-At consolidation `origin/main` was `0a11b39`.
+Review dates: 2026-11-30 through 2026-12-01. Baselines reviewed: `8c3ea92`
+(v0.1.1) and `6486668`. At consolidation `origin/main` was `6486668`.
 
 This document consolidates the read-only `tmp.md` audits and the implementation
 work that followed them. Completed items are summarized once, then removed
@@ -578,8 +578,9 @@ Impact: after selecting a small feature in a large model the user must orbit and
 zoom by hand.
 
 Proposal: add Model > Focus Selection, using the selected instance's extents.
-Note that a concurrent branch (`codex/viewport-gizmo-frame-selection`) may
-already be implementing this; check before starting.
+Implemented in PR #164 (`codex/frame-selection`) and `feature/frame-selection`.
+The command is disabled when nothing is selected rather than falling back to
+the whole scene; that is a deliberate alternative to the fallback below.
 
 Acceptance: the selected instance fills the view without changing projection;
 an empty selection falls back to the whole scene.
@@ -1074,6 +1075,153 @@ Review suggestions not carried into the backlog: the screenshot-only framing
 assertion was strengthened but remains supplemental to camera math tests; the
 non-main-file navigation comment was rejected because dependency files open
 as their own document and are the main file of that evaluation.
+
+## J. Fourth-audit additions
+
+These are the findings from the fourth read-only audit (`tmp.md`, worktree
+`unusual-puma`) that are not already covered above. The accompanying map
+accounts for every fourth-audit ID without duplicating active entries.
+
+### J1. P1: hexadecimal text in a dimension field is silently accepted
+
+Evidence: `PropertyEntry.value(of:)` used Swift's `Double`, which parses
+`0x10` as `16`. A user typing a hex literal into a diameter field would commit
+`16` without a warning, the same class of silent guess the plan forbids for
+grouped input.
+
+Impact: silent source change and a surprising evaluated value.
+
+Proposal: refuse `0x` forms before parsing. Implemented in PR #166
+(`codex/refuse-hex-entry`).
+
+Acceptance: `0x10`, `-0x10` and `0x1.8p0` are refused; decimal, exponent and
+locale decimal separators still parse.
+
+### J2. P2: File > Open Recent is missing
+
+Evidence: the File menu had New, Open, New Window, Close, Save, Save As and
+Revert. `NSDocumentController` maintains a recent-document list, but no menu
+exposed it.
+
+Impact: recent files are unreachable, a basic macOS document-app affordance.
+
+Proposal: add an Open Recent submenu populated on open from
+`recentDocumentURLs`, with the standard Clear Menu item. In flight in PR
+#159 (`codex/open-recent`) and `feature/open-recent`.
+
+Acceptance: opening a file makes it appear in Open Recent; Clear Menu empties
+it; the list updates without a restart.
+
+### J3. P3: ComparisonCutOverlay hit-testing converts an already-local point
+
+Evidence: `ComparisonCutOverlay.hitTest` does `convert(point, from: superview)`,
+but AppKit passes `hitTest(_:)` a point in the receiver's local coordinates.
+It works today only because the overlay's frame always equals its superview's
+bounds.
+
+Impact: latent. Any future inset would shift the divider and pin hit areas.
+
+Proposal: use the point directly, or add a test that pins the framework
+contract before changing it.
+
+Acceptance: a hit test on the divider's edge returns the overlay even when the
+overlay is inset from its superview.
+
+### J4. P3: the engine pending queue limit is global
+
+Evidence: `EngineClient.pendingLimit = 32` counts requests across all open
+documents (`EngineClient.swift`).
+
+Impact: a burst of more than 32 rapid edits across documents can fail with
+"queue is full" until a worker frees. The per-document debounce makes this
+unlikely in normal use.
+
+Proposal: measure a realistic multi-document burst, then use a per-document
+bound or a larger global bound.
+
+Acceptance: 33 rapid edits across documents do not fail with a full queue.
+
+### J5. P3: SourceBuffer display text is lossy for U+2028/U+2029
+
+Evidence: `SourceBuffer.displayText` maps those separators to LF. The byte
+table keeps edits correct, but `TextDelta.between` compares display strings.
+
+Impact: typed separators are normalized by `normalizedEditorSeparators` and
+covered by tests; the residual risk is a marked-text commit containing
+U+2028/U+2029 from the input system.
+
+Proposal: document the normalization boundary; add a composition fixture if
+the input system can produce one.
+
+Acceptance: no typed, pasted or dropped U+2028/U+2029 reaches the source.
+
+### J6. P3: picking tolerance is scene-scale dependent
+
+Evidence: `ViewportPicker` uses `sceneDiagonal * 1e-8`, clamped to
+`[1e-9, 1e-5]` (`ViewportPicking.swift`).
+
+Impact: very small parts may miss or falsely match; very large scenes may merge
+close walls.
+
+Proposal: add a tiny-part fixture and a close-parallel-wall fixture; record the
+tolerance in the worker protocol.
+
+Acceptance: a 1e-4-scale part picks its own wall; two walls 4e-9 apart remain
+distinct at the plate scale.
+
+### J7. P3: constellation markers recompute every drag frame
+
+Evidence: `SourceWindowController.updateConstellation` is triggered by
+`onOverlayGeometryChange` on every handle-drag frame. The marker set depends on
+the scene and baseline, not the drag value.
+
+Impact: wasted main-thread work on large scenes during a drag.
+
+Proposal: cache markers per (scene, selection, baseline) and reproject only the
+selected marker while dragging.
+
+Acceptance: dragging a shared diameter on the 100-cutter fixture does not
+rebuild the marker set per frame.
+
+### J8. P3: console messages have no severity color
+
+Evidence: `PreviewSidebar.rebuildConsole` draws every row in `labelColor`.
+
+Impact: warnings and errors are hard to scan in a long console.
+
+Proposal: map error, warning, deprecated, echo and trace groups to system
+colors, keeping the text and filter unchanged. Branch
+`codex/console-severity-colors` (blocked on main's current build breakage at
+`6486668`).
+
+Acceptance: severity is distinguishable without relying on text alone.
+
+## Fourth-audit consolidation map
+
+| Fourth-audit IDs | Disposition |
+|---|---|
+| B1 hex entry | New J1; PR #166. |
+| B2 comparison hitTest | New J3. |
+| B3 worker stop race | Cleared under "worker startup and stop races". |
+| B4 global pending limit | New J4. |
+| B5 picking tolerance | New J6. |
+| B6 mesh upload drops bad triangles | Existing B2; decoder already validates. |
+| B7 lossy display text | New J5. |
+| B8 failed-scene outline | Cleared under "error-scene outline". |
+| P1/P2 overlay allocation | Existing B4. |
+| P3 constellation recompute | New J7. |
+| F1 app icon | Completed app-icon work. |
+| F2 Open Recent | New J2; PR #159 and `feature/open-recent`. |
+| F3 Frame Selection | Existing D3; PR #164 and `feature/frame-selection`. |
+| F4 toolbar, F5 welcome, F6 help, F7 editor preferences, F8 diagnostic gutter, F9 quick open, F10 menu extras, F11 path display, F12 outline virtualization | Existing D2, D4, I9, editor-conveniences, I4, C10, I6 and B5. |
+| V4 axes default, V7 appearance, V8 shading | Existing E1, E2 and E3. |
+| V5 gutter and wrapping | Existing I6 and editor-conveniences. |
+| V6 console severity color | New J8. |
+| U1 hover readout | Existing F8. |
+| U3 instrument discoverability | Existing D2. |
+| U4 split status | Existing D7. |
+| U5 caliper delta, U7 image export, U8 measurement | Existing F5, C2 and F5. |
+| D1-D12 novel ideas | Existing F1-F12. |
 
 ## H. Recommended implementation sequence
 
