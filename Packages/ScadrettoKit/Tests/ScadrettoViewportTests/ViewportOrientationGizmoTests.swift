@@ -67,4 +67,16 @@ final class ViewportOrientationGizmoTests: XCTestCase {
         camera.setStandardView(.top)
         XCTAssertNil(ViewportGizmoGeometry.view(at: CGPoint(x: 4, y: 4), camera: camera, in: bounds))
     }
+
+    @MainActor
+    func testHitTestConvertsTheSuperviewPoint() {
+        let parent = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        let gizmo = ViewportOrientationGizmo(frame: NSRect(x: 12, y: 12, width: 88, height: 88))
+        parent.addSubview(gizmo)
+
+        // A point inside the gizmo's frame but past its local bounds must hit.
+        XCTAssertTrue(parent.hitTest(NSPoint(x: 95, y: 95)) === gizmo)
+        // A point clear of the padded frame must not be intercepted.
+        XCTAssertFalse(parent.hitTest(NSPoint(x: 5, y: 5)) === gizmo)
+    }
 }

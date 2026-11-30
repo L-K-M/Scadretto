@@ -121,7 +121,10 @@ public final class ViewportOrientationGizmo: NSView {
     public override var acceptsFirstResponder: Bool { false }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
-        guard !isHidden, bounds.insetBy(dx: -4, dy: -4).contains(point) else { return nil }
+        // AppKit hands a subview's hitTest the point in its superview's
+        // coordinate space, so convert before comparing with local bounds.
+        let localPoint = convert(point, from: superview)
+        guard !isHidden, bounds.insetBy(dx: -4, dy: -4).contains(localPoint) else { return nil }
         return self
     }
 
