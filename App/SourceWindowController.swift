@@ -581,27 +581,15 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         var errors = 0
         for entry in syntax.ranges {
             if entry.kind == .error { errors += 1 }
-            guard let range = try? buffer.textRange(for: entry.range), range.length > 0 else { continue }
-            switch entry.kind {
-            case .comment:
-                layout.addTemporaryAttribute(.foregroundColor, value: NSColor.secondaryLabelColor,
-                                             forCharacterRange: range)
-            case .string:
-                layout.addTemporaryAttribute(.foregroundColor, value: NSColor.systemBrown,
-                                             forCharacterRange: range)
-            case .number:
-                layout.addTemporaryAttribute(.foregroundColor, value: NSColor.systemBlue,
-                                             forCharacterRange: range)
-            case .keyword:
-                layout.addTemporaryAttribute(.foregroundColor, value: NSColor.systemPurple,
-                                             forCharacterRange: range)
-            case .error:
+            guard entry.kind != .identifier,
+                  let range = try? buffer.textRange(for: entry.range), range.length > 0 else { continue }
+            if entry.kind == .error {
                 layout.addTemporaryAttributes([
                     .underlineStyle: NSUnderlineStyle.single.rawValue,
                     .underlineColor: NSColor.systemRed,
                 ], forCharacterRange: range)
-            case .identifier:
-                break
+            } else if let color = SyntaxTheme.color(for: entry.kind) {
+                layout.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: range)
             }
         }
         status.stringValue = errors == 0 ? "UTF-8" : "\(errors) syntax \(errors == 1 ? "error" : "errors")"
