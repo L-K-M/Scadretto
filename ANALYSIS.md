@@ -1,7 +1,8 @@
 # Scadretto analysis and backlog
 
 Review dates: 2026-11-30 to 2026-12-01. Baselines reviewed: `8c3ea92` (v0.1.1)
-and later main revisions; at this consolidation `origin/main` was `c4a9ba7`.
+and later main revisions; at the first consolidation `origin/main` was
+`c4a9ba7`, and at the sixth audit's consolidation it was `b77ff0b`.
 
 This document consolidates the read-only `tmp.md` audits and the implementation
 work that followed them. Completed items are summarized once, then removed
@@ -108,6 +109,61 @@ Implemented by later independent reviews:
 - **Open Recent.** The hand-built File menu now offers recent documents from
   `NSDocumentController`, with Clear Menu. PR #157.
 
+Implemented by the sixth audit (Opus 5.5), open at consolidation. Each PR is
+cut from main, has unit or UI tests, and passed GLM review to steady state;
+the macOS CI jobs were still queued behind about 20 other runs, so CI is not
+reported as passed:
+
+- **Window placement and the UI-test layout.** New document windows cascade
+  from the frontmost one instead of opening on one shared frame (two documents
+  previously sat at exactly `400,90 1120x722`), start at 1280 x 800 with about
+  a third of the split for source, and remember the size and pane widths the
+  user leaves. A hidden `ScadrettoFixedWindowLayout` default pins 1120 x 658
+  content for UI tests, which under the toolbar restores the 608 x 638
+  viewport the projected bore points need (see L1). PR #146.
+- **Viewport rendering.** 4x MSAA, a graphite gradient background, key and
+  fill lights that follow the camera, a restrained highlight and rim term,
+  and face orientation by the exact derivative normal and winding, which
+  removes MSAA facing dots. Fixes mirrored ghost operands, which were inside
+  out in world space. PR #156. Keeps the viewport dark by design; see E1.
+- **Semantic syntax colors.** Built-in and project calls, declarations,
+  special variables and modifiers get their own kinds and an Xcode-derived
+  light/dark palette; numbers and errors keep the ranges the planner uses.
+  PR #158.
+- **Editor commands.** Return keeps and deepens indentation, a typed `}`
+  dedents, Tab and Shift-Tab indent with the file's own step, and Edit gains
+  Shift Right/Left, Comment Selection, Go to Line and Find Next/Previous/Use
+  Selection. Pure `EditorCommands` in ScadrettoCore; each command is one undo
+  step. PR #163 (Go to Line overlaps PR #149).
+- **Number scrubbing.** Command-drag a numeric literal in the source to step
+  it (Shift x10, Option x0.1), with the preview following pauses and one
+  "Change Number" undo step per drag. PR #168 (implements most of K6).
+- **Visible-only syntax painting.** Token conversion moved off the main
+  thread and painting limited to the shown lines plus a screen of margin:
+  156 ms to 0.6 ms per repaint on a 20,000-line file (Debug, p50). Adds the
+  large-source typing benchmark. PR #169 (completes B1).
+- **Outline symbols and console colors.** SF Symbols per instance kind, red
+  cutters, secondary loop bindings, cell reuse, and severity-colored console
+  lines. PR #172 (overlaps J18's `codex/console-severity-colors`).
+- **Status bar.** Line and column, selection size, encoding with BOM, line
+  endings, and a syntax-error button plus Edit > Next Syntax Error (Cmd-').
+  PR #173.
+- **Keyboard viewport navigation.** Arrow keys orbit, Shift-arrows pan, `+`
+  and `-` zoom, with a pure tested mapping. PR #174 (part of J7).
+- **Worker log window.** A per-document, scrollable, copyable log window that
+  follows evaluations and says when the worker wrote more than 64 KB. PR #175
+  (part of I4).
+- **Calm stale indication.** A stale scene still loses handles and picking at
+  once but dims only after 300 ms, so quick re-evaluations no longer flash the
+  viewport on every keystroke. PR #176.
+
+Overlaps for the merger to resolve: #163 and #149 both add Go to Line (Cmd-L);
+#156 keeps the viewport dark while #153 makes the clear color follow the
+appearance; #172 and `codex/console-severity-colors` both color the console;
+#158 and #169 both edit the old `paint` switch (whichever lands second routes
+`syntaxColor(for:)` to `SyntaxTheme`); #163 and #168 make the identical
+`changeText(label:)` change so they merge in either order.
+
 A duplicate STL export PR from the third audit was closed after the equivalent
 implementation reached main.
 
@@ -198,6 +254,14 @@ Implementation verification added during the audits:
   separators) and for the grid geometry builder (coverage, base plane, decimal
   step and degenerate bounds). `Scripts/build.sh --debug` passed for each of
   its four open PRs.
+
+The sixth audit verified each of its PRs locally on an M4 Max with Xcode 27.2:
+the full package suite with the live worker linked (nothing skipped), the
+Debug app and UI-test bundle builds, focused new UI tests for each feature,
+and before/after measurements for #156 (screenshot crops), #169 (the new
+large-source benchmark: 155.7 to 0.56 ms p50 per repaint) and #176 (viewport
+brightness after keystrokes). CI uses Xcode 16.4, so compile differences can
+still surface there.
 
 At consolidation, the PR repository checks and completed GLM reviews had
 passed for the merged work. The macOS pinned-engine CI jobs were still queued
@@ -375,7 +439,10 @@ keep the planner's stale-snapshot rejection. Add a large-source benchmark.
 
 Status: PR #152 implements incremental parsing with an owning cached tree,
 and PR #161 replaces whole-string edit mirroring with incremental source
-updates. Repainting only changed syntax ranges remains open.
+updates. PR #169 converts runs off the main thread and paints only the shown
+lines, measured at 156 ms to 0.6 ms per repaint on a 20,000-line file, and
+adds `testBenchmarkTypingInALargeSource` to the benchmark set. With #169 merged
+this entry is complete.
 
 Acceptance: editing in a 1 MB source keeps main-thread syntax painting within
 the typing budget, and multiline comments/strings retain correct colors after
@@ -481,6 +548,10 @@ manually.
 
 Proposal: add the standard line commands through the `NSTextView` delegate path,
 keeping one undo entry per command.
+
+Status: PR #163 adds Shift Right/Left (Cmd-] / Cmd-[) and Comment Selection
+(Cmd-/) as pure `EditorCommands` functions. Duplicate, Delete and Move Line
+remain; they fit the same `EditorChange` shape.
 
 Acceptance: each command is one undo entry and preserves bytes outside the
 edited range.
@@ -599,6 +670,10 @@ Impact: writing nested `for`/`if`/`module` blocks is slower and error-prone.
 Proposal: on a newline, copy the previous line's indentation; optionally close
 `{}`, `[]`, `()`. Must not fight the verified-edit planner or byte preservation.
 
+Status: PR #163 implements indentation (Return deepens after an opener and
+splits a bracket pair; a typed `}` dedents; the step follows the file).
+Automatic bracket closing remains.
+
 Acceptance: indentation and closing brackets are one undo entry and never
 alter bytes outside the inserted range.
 
@@ -660,6 +735,10 @@ console into a collapsible bottom drawer or separate window.
 Acceptance: the example is usable at 1280 x 800 and on a 13-inch display; pane
 state persists per window without overlapping controls.
 
+Status: PR #146 opens new windows at 1280 x 800 where the screen allows, with
+36% of the split for source, cascades them and remembers size and pane widths.
+The focus mode and the console drawer remain.
+
 ### D5. P2: no diff review for visual edits
 
 Evidence: visual edits update source and show a short old-token/new-token
@@ -705,6 +784,11 @@ time, snap and projection mode.
 Acceptance: the readout updates with each accepted scene and never truncates
 the dependency notice.
 
+Status: PR #173 replaces the source status with line and column, selection
+size, encoding, line endings and a clickable syntax-error count. Bounds,
+evaluation time, snap and projection in a status readout remain; Model
+Statistics (PR #165) already shows bounds in a panel.
+
 ### D8. P3: accessibility coverage is promising but not fully human-verified
 
 Evidence: the real-Mac report explicitly lists VoiceOver speech/navigation,
@@ -739,7 +823,12 @@ overlay plates from it. Consolidate the repeated brass/mint/ink literals into
 one semantic palette.
 
 Status: PR #153 observes `viewDidChangeEffectiveAppearance` for the clear
-color only; base color, grid and overlay palettes remain hard-coded.
+color only; base color, grid and overlay palettes remain hard-coded. PR #156
+deliberately keeps a dark graphite gradient in both appearances: the handle
+guides are light cyan (`ViewportDiameterHandle.swift`, `ViewportLinearHandle.swift`)
+and the caliper, comparison and constellation plates are light ink on dark
+plates, so a light canvas needs those palettes first. Decide one direction
+before merging both PRs.
 
 Acceptance: all states meet contrast requirements in light and dark
 appearance; selection remains visible without relying on color alone.
@@ -760,6 +849,10 @@ pacing for decoration.
 Acceptance: mounting-plate depth is easier to read in blind comparison, and
 stress-orbit p95 remains at or below 33 ms on the reference machine.
 
+Status: PR #156 adds 4x MSAA, camera-relative key and fill lights, a Blinn
+highlight and rim term and a gradient background. Shadows and ambient
+occlusion remain, and stress-orbit frame pacing was not re-measured.
+
 ### E4. P2: typography and color are inherited rather than art-directed
 
 Evidence: syntax colors use system blue/purple/brown and the rest relies on
@@ -772,6 +865,10 @@ uses the same visual weight for routine status and important scope warnings.
 Proposal: define a small semantic style palette for code, selection, scope,
 warning and stale states. Respect system accent/contrast settings and offer a
 high-contrast option.
+
+Status: PR #158 adds semantic token kinds and `App/SyntaxTheme.swift` with
+Xcode-derived light and dark colors; PR #172 colors console severities. The
+palette for selection, scope and stale states remains.
 
 Acceptance: all states meet contrast requirements in light and dark
 appearance; selection remains visible without relying on color alone.
@@ -824,6 +921,13 @@ value, affected instance count) is the first slice and needs no evaluation.
 Acceptance: each tile shows its exact source edit, evaluation time and
 geometry; closing the playground leaves the document untouched unless a tile
 is promoted.
+
+A Customizer-style first slice: list top-level numeric assignments, reading
+OpenSCAD's `// [min:step:max]` comments for slider ranges, and write each
+change back as a literal replacement through `changeText` with one undo step
+per gesture (Enter, stepper click or slider release). The planner already
+supports active-file named parameters, and PR #168's gesture undo group can be
+reused for slider drags.
 
 ### F4. P3: reversible "what changed?" timeline
 
@@ -916,6 +1020,9 @@ Acceptance: publish raw logs, machine/toolchain details and percentiles for
 each workload; do not infer large-scene performance from the existing plate
 numbers.
 
+Status: PR #169 adds large-source typing (`typing-large.jsonl`, a `syntaxPaint`
+timing record and a report section). The other workloads remain.
+
 ### G2. P2: test the distribution experience, not only the package
 
 The release checklist still has an open notarization/Gatekeeper/clean-install
@@ -1006,6 +1113,13 @@ a raw modal alert truncated to 4,096 characters. This extends D6.
 Proposal: add severity markers in the source ruler, previous/next diagnostic
 shortcuts and a compact banner. Add a structured worker-failure view with a
 plain-language summary, likely cause, Retry, Copy Log and Settings actions.
+
+Status: PR #175 moves the log to a scrollable, copyable window that follows
+evaluations and reports truncation; PR #173 adds Next Syntax Error (Cmd-') for
+Tree-sitter errors. Ruler markers, worker-diagnostic navigation and the
+structured failure view remain. A healthy worker writes nothing to its log,
+since messages travel in the result, so the failure view matters more than the
+raw log.
 
 Acceptance: every diagnostic is keyboard reachable with file and location;
 stale diagnostics are labeled; a worker failure never blocks source editing
@@ -1248,6 +1362,9 @@ the adaptive sidebar; this adds the commands it needs.
 Acceptance: pane state persists without overlapping controls; local axes and
 the zoom/pan commands are reachable by keyboard and hide in 2D or empty views.
 
+Status: PR #174 adds keyboard orbit, pan and zoom for a focused viewport. Pane
+toggles and local axes remain.
+
 ### J8. P2: no document Duplicate command or inspector stepper
 
 Evidence: File has Save As but no Duplicate, and `DiameterInspector` commits
@@ -1274,6 +1391,9 @@ the status. This complements D7's richer readout and I4's gutter markers.
 
 Acceptance: cursor position updates on caret movement; large line numbers stay
 inside the ruler.
+
+Status: PR #173 adds `Ln X, Col Y` (columns in characters). The ruler width
+remains.
 
 ### J10. P3: disabled inspector controls do not explain themselves
 
@@ -1399,7 +1519,8 @@ Impact: warnings and errors are hard to scan in a long console.
 
 Proposal: map error, warning, deprecated, echo and trace groups to system
 colors, keeping the text and filter unchanged. Branch
-`codex/console-severity-colors`.
+`codex/console-severity-colors`; PR #172 implements the same mapping and keeps
+linked lines in their severity color with an underline.
 
 Acceptance: severity is distinguishable without relying on text alone.
 
@@ -1563,6 +1684,12 @@ Acceptance: scrubbing previews the same affected set as a drag; Escape or a
 zero delta leaves bytes and undo untouched; the committed value round-trips
 through save and reopen.
 
+Status: PR #168 scrubs any numeric literal with Command-drag through the
+transaction path, with one undo step and no step for a motionless click (an
+empty `NSUndoManager` group still counts as an undo item, so the group opens
+lazily). The constellation preview during a scrub and Escape-to-cancel
+remain; see L13.
+
 ### K7. P3: scratch expression pane
 
 A small pane that evaluates an expression against the current document and
@@ -1613,8 +1740,303 @@ for here without duplicating active entries.
 | Visual findings | Existing D1, D2, D7, J9 and E1-E5. |
 | Novel ideas | Existing F1-F12; new K6-K8. |
 
+## L. Sixth audit additions (2026-11-30)
+
+A sixth review of the `8c3ea92` baseline, by Opus 5.5 in a private worktree,
+continued against later main revisions while its PRs were written. The entries
+below were not already recorded; overlaps are named rather than repeated.
+
+### L1. P1: UI tests that click projected model points fail on main
+
+Evidence: `selectThirdBore` requires a 608 x 638 point viewport
+(`plateViewportSize` in `Tests/UITests/ScadrettoUITests.swift`). Since the
+toolbar (PR #142), the default 1120 x 690 window leaves 608 x 670, so every
+bore-clicking test stops at that precondition. Measured on `b77ff0b` with
+`testConstellationFollowsTheSharedPitchWithoutWritingSource`.
+
+Impact: the diameter, pitch, constellation and comparison UI tests, the M3 and
+M4 acceptance walkthrough, cannot run on main.
+
+Proposal: merge PR #146, whose fixed test layout (1120 x 658 content points)
+restores 608 x 638 (`testViewportDragAndSaveFiveBores` passes with it), or
+re-derive the points for 608 x 670 from the plate mesh and camera math. Longer
+term, let tests ask the app to project a named instance instead of hard-coding
+pixels.
+
+Acceptance: the bore-clicking UI tests pass on main.
+
+### L2. P2: an inspector refresh can overwrite a value being typed
+
+Evidence: `DiameterInspector.show(_:)` always assigns `field.stringValue` and
+`field.isEnabled` (`App/PreviewSidebar.swift`), and `refreshInspector()` runs on
+every preview update and presentation change (resize, backing-scale change,
+dependency-triggered evaluation).
+
+Impact: a partly typed value can be replaced, or the field disabled mid-edit.
+
+Proposal: while the field editor is active and the selection and property are
+unchanged, keep the typed text and refresh only the other labels.
+
+Acceptance: a dependency change while typing in the field keeps the text; Enter
+still commits against the current scene.
+
+### L3. P2: a slow model never finishes while the user types
+
+Evidence: the debounce is a fixed 150 ms (`DocumentPreview.swift`), and
+`EngineClient.enqueue` stops a document's running worker for every new
+request.
+
+Impact: a model that needs two seconds shows no new preview until the user
+stops typing for two seconds.
+
+Proposal: adapt the debounce to recent worker times, for example
+`clamp(0.5 x last worker time, 150 ms, 1 s)`, or let a nearly finished job
+complete when the edit touched only whitespace or comments.
+
+Acceptance: typing in a two-second model shows intermediate previews at
+natural pauses; the plate keeps its current commit-to-frame latency.
+
+### L4. P2: one syntax error underlines a whole recovered region
+
+Evidence: `SyntaxParser.collect` records each Tree-sitter ERROR node's full
+range. `cylinder(d = d, h = ;` inside a module underlines the module and the
+statement after it (same on main and branches).
+
+Impact: the underline hides where the problem is.
+
+Proposal: underline the MISSING node or the first error token and show the
+recovered range, if at all, as a faint background.
+
+Acceptance: a missing expression underlines only its position; the error
+count, Next Syntax Error (PR #173) and the prefix anchors' rejection of
+erroneous statements are unchanged.
+
+### L5. P2: the worker memory budget is fixed at 768 MB
+
+Evidence: `EngineWorkerLimits` defaults to 768 MB. A union of 400 `$fn = 96`
+spheres stopped with "The preview exceeded its memory budget at 773 MB" on a
+36 GB M4 Max.
+
+Proposal: add the budget to Settings beside the time limit, default to a share
+of physical memory, and name the setting in the failure message.
+
+Acceptance: a heavy model previews after raising the budget; the default still
+protects small machines.
+
+### L6. P3: the axes draw through the model and far past it
+
+Evidence: the axes use the always-pass depth state and are 1.25 x the scene
+radius long (`ViewportView.swift`); on the hundred-cutter plate the Z axis
+leaves the viewport and the X axis draws over the plate's edge.
+
+Proposal: depth-test the axes or draw their hidden part faint, and rely on the
+orientation gizmo (PR #150) for orientation.
+
+Acceptance: axes read as part of the scene; the gizmo still shows orientation.
+
+### L7. P3: no current-line highlight
+
+Proposal: tint the caret's line subtly and emphasize its number in the ruler,
+skipping the tint while text is composed.
+
+Acceptance: the highlight follows the caret in every window of a document and
+never changes the text storage.
+
+### L8. P2: export formats beyond binary STL
+
+Evidence: File > Export STL (PR #143) is the only export.
+
+Proposal: add ASCII STL, OBJ, OFF and 3MF (a minimal stored ZIP with
+`unit="millimeter"`) behind the same accepted-mesh guard, with pure writers
+and round-trip tests.
+
+Acceptance: each format reparses to the accepted triangle count; a stale or
+failed preview disables every format.
+
+### L9. P3: show cutters (X-ray)
+
+Proposal: a View toggle that draws every subtracted operand as the
+translucent ghost, like OpenSCAD's `#`, reusing `ViewportGhost` (which now
+keeps mirrored operands outward, PR #156) and its 600,000-index budget.
+
+Acceptance: the plate shows four bores' cutters; the toggle never changes
+source bytes.
+
+### L10. P3: section plane
+
+Proposal: an axis-aligned clipping plane with a capped cut face and a draggable
+position, off by default, ignored by picking.
+
+Acceptance: sectioning the plate through a bore shows the bore wall; picking
+and handles still use the full mesh.
+
+### L11. P3: compare with disk as a diff
+
+Evidence: Compare in the external-change flow shows the disk version as plain
+text (`showDiskVersion`). D5 covers diffs for visual edits; this is the
+external-change case.
+
+Proposal: show a colored line diff of the local text against the disk bytes,
+with the existing Keep Editing and Reload actions.
+
+Acceptance: a one-line external change shows as one changed line; invalid
+UTF-8 on disk is reported as today.
+
+### L12. P3: inline cancel and elapsed time for long evaluations
+
+Proposal: after one second of evaluation, show the elapsed time and a Cancel
+button in the viewport status; Model > Cancel Evaluation stays.
+
+Acceptance: a `fib(28)` model shows a running time and cancels from the
+status; quick evaluations never show the button.
+
+### L13. P3: scrub refinements
+
+Evidence: PR #168 commits through the transaction path and previews after
+pauses, but has no Escape and does not show the constellation while dragging.
+
+Proposal: Escape restores the original literal and leaves no undo step; while
+scrubbing a literal the inspector also shows, light the constellation.
+
+Acceptance: Escape mid-scrub leaves bytes and undo untouched; the affected
+instances light while scrubbing a shared parameter.
+
+### L14. P3: restore each window's camera
+
+Proposal: encode the camera in window restoration
+(`encodeRestorableState`) and restore it only when the document's digest
+matches. F6's bookmarks can share the same value type.
+
+Acceptance: relaunching with restoration on returns each window to its view.
+
+### L15. P2: view toggles leak between UI-test runs
+
+Evidence: `ScadrettoResetPreviewSettings` resets library roots, the time
+limit and 3D mouse settings (and the window layout with PR #146), but not
+`showsEdges`, `showsAxes`, `swapsOrbitAndPan` or `dragSnapIncrement`. During
+this audit `showsEdges = 1` was left in the shared `ch.lkmc.Scadretto` domain,
+and every later launch drew edges.
+
+Proposal: reset the view defaults in the same path, or run UI tests in an
+argument-only defaults domain.
+
+Acceptance: two consecutive UI runs start from the same viewport state whatever
+the first one toggled.
+
+### L16. P3: UI tests are fragile on a shared desktop
+
+Evidence: several UI tests failed at different steps on both main and branches
+(Close disabled after focus loss, a dropped Command-A, a synthesized Option
+hover) while other sessions' windows were on screen, as the xcresult screen
+recordings show. Reruns passed.
+
+Proposal: run the UI plan in a dedicated login session or VM, activate the app
+before every menu interaction, and prefer XCUITest input over HID-level
+`CGEvent` posting.
+
+Acceptance: the UI plan passes three consecutive times in a dedicated session.
+
+### L17. P3: CI rebuilds the pinned engine for every PR
+
+Evidence: every CI run builds the reference and worker from source (the engine
+job takes about 27 minutes); with one CI run in progress at a time, about 20
+runs were queued for hours during this audit.
+
+Proposal: cache the engine products with `actions/cache` keyed on the
+`Scripts/build-engine` fingerprint inputs (locks, patches, scripts and Xcode
+version), and keep a scheduled full rebuild.
+
+Acceptance: a PR that touches no engine input finishes CI in minutes; a pin or
+patch change still rebuilds and verifies.
+
+### L18. P3: code-quality follow-ups
+
+- Rename `DiameterInspector` and `DiameterInspection`, which now inspect every
+  property.
+- Split `ScadrettoDocument.swift` (about 1,600 lines of disk conflicts, undo,
+  inspector presentation and property editing) into a disk-conflict
+  coordinator and an inspector controller.
+- Centralize the defaults keys spread over the app (`showsEdges`, `showsAxes`,
+  `swapsOrbitAndPan`, `dragSnapIncrement`).
+- Fix the `#ImplicitStrongCapture` warning in `ScadrettoDocument.swift`, in
+  `relinquishPresentedItem(toWriter:)`'s nested `[weak self]` closure.
+
+Acceptance: behavior unchanged; the build has no warnings in app code.
+
+### L19. P3: the outline still greys on every keystroke
+
+Evidence: PR #176 delays only the viewport dim. `PreviewSidebar.setCurrent(false)`
+still disables, and so greys, the outline for every evaluation.
+
+Proposal: keep the logical `current` block but delay the visual disable by the
+same 300 ms, or block selection with `outlineView(_:shouldSelectItem:)` instead
+of disabling the view.
+
+Acceptance: quick evaluations leave the outline's appearance unchanged, and a
+row click on a stale scene still cannot select.
+
+### L20. P3: smaller delights
+
+- An on-brand evaluation indicator: a small cup that fills while the worker
+  runs and steams when the preview is ready.
+- A turntable presentation mode for screenshots, off under Reduce Motion.
+- Friendly explanations for common OpenSCAD warnings (unknown variable,
+  undefined operation) with a suggested fix next to the console line.
+- Deferred review nit from PR #169: `largeSource(lines:)` in the UI tests emits
+  `lines + 1` lines; put the seed assignment on the header line.
+
+## Sixth-audit consolidation map
+
+The sixth audit's `tmp.md` was a working file outside Git; this table accounts
+for each of its IDs.
+
+| Original IDs | Disposition |
+|---|---|
+| B1 windows on one frame, V2 cramped layout | PR #146; existing D1. |
+| B2 Open Recent | Existing C12 and J12 (PRs #157, #159). |
+| B3 app icon | Completed by PR #140. |
+| B4 inspector overwrite | New L2. |
+| B5 stale dim per keystroke | PR #176; outline remainder in new L19. |
+| B6 worker log alert | PR #175; existing I4. |
+| B7 status bar, F8 dimensions | PR #173; existing D7 and J9. |
+| B8 dark viewport in light mode | Existing E1; PR #156 keeps it dark, PR #153 differs. |
+| B9 axes through the model | New L6. |
+| P1 full-document repaint | PR #169; existing B1. |
+| P2 per-keystroke whole-text work | Completed by PR #161. |
+| P3 ghost on the main thread | Existing B3. |
+| P4 slow models while typing | New L3. |
+| P5 small hot-path allocations | Outline cell reuse in PR #172; existing B4 and A4. |
+| P6 fresh worker per evaluation | Existing B6. |
+| F1 export | Binary STL completed by PR #143; other formats new L8. |
+| F2 Frame Selection and pane toggles | Completed by PR #150; toggles in existing J7. |
+| F3 keyboard navigation | PR #174; existing J7. |
+| F4 editor essentials | PR #163; existing C1 and C9. |
+| F5 editor font size | PR #149 (open). |
+| F6 inline diagnostics | Existing I4. |
+| F7 Customizer panel | Existing F3, now with the Customizer slice. |
+| F9 smaller gaps | Help links in existing I9; image export C2; X-ray L9; measure F5; section L10; completion I2; disk diff L11; inline cancel L12; camera restore L14; Rename and Move To with J8's Duplicate. |
+| V1 toolbar | Completed by PR #142. |
+| V3 flat, aliased rendering | PR #156; existing E2. |
+| V4 grid and triad | PR #160 (grid, open) and PR #150 (gizmo). |
+| V5 outline symbols, V6 console severity | PR #172; existing J18. |
+| V7 sidebar organization | Existing I6. |
+| V8 syntax colors | PR #158; existing E4. |
+| V9 current line | New L7. |
+| V10 empty state | Completed by PR #139. |
+| V11 camera animation | Existing E5. |
+| N1 number scrubbing | PR #168; existing K6, refinements in new L13. |
+| N2 espresso indicator, N5 turntable, N6 friendly diagnostics | New L20. |
+| N3 revision filmstrip, N4 value tooltips | Existing F4, F7 and F8. |
+| G1-G4, G6 code quality | New L18; palette consolidation in existing E1. |
+| G5 CI engine cache | New L17. |
+| Found while implementing | Bore UI tests on main (L1), memory budget (L5), view-toggle leak (L15), shared-desktop fragility (L16), broad error underline (L4); mirrored ghost winding and MSAA facing dots fixed in PR #156. |
+
 ## H. Recommended implementation sequence
 
+0. L1 and the sixth audit's open PRs: restore the UI-test baseline (PR #146 or
+   re-measured points), then review and merge or close #146, #156, #158, #163,
+   #168, #169 and #172-#176, resolving the overlaps listed under "Completed in
+   these audits".
 1. I1/I2/I4: close conflict presentation, completion and diagnostic/failure
    recovery before adding more surface area.
 2. I3/I6/C1/C8/C9/C10: improve formatting, adaptive layout, scrolling and the
