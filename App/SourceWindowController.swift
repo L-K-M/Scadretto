@@ -645,11 +645,14 @@ struct TextPatch {
 
     init?(from edits: [SourceEdit], in snapshot: SourceSnapshot) {
         let buffer = snapshot.buffer
-        var deltas: [TextDelta] = []
-        for edit in edits where edit.expected != edit.replacement {
-            guard let range = try? buffer.textRange(for: edit.range) else { continue }
-            let replacement = String(decoding: edit.replacement, as: UTF8.self).normalizedEditorSeparators
-            deltas.append(TextDelta(range: range, replacement: replacement))
+        let changed = edits.filter { $0.expected != $0.replacement }
+        // An inverse edit may insert between an original CR and LF, which has
+        // no display coordinate. Abort the patch so the editor falls back to
+        // whole-string synchronization instead of missing a change.
+        guard let ranges = buffer.displayRanges(for: edits), ranges.count == changed.count else { return nil }
+        let deltas = zip(ranges, changed).map { range, edit in
+            TextDelta(range: range,
+                      replacement: String(decoding: edit.replacement, as: UTF8.self).normalizedEditorSeparators)
         }
         guard !deltas.isEmpty else { return nil }
         baseUTF16Length = buffer.utf16Length

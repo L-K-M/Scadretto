@@ -233,6 +233,20 @@ public struct SourceBuffer: Equatable, Sendable {
         )
     }
 
+    /// The display range of every changed edit, or nil when any changed edit
+    /// has no display coordinate. An inverse edit may insert between an
+    /// original CR and LF, which `isEditBoundary` allows but which has no
+    /// display position; the caller must then fall back to a whole-string
+    /// synchronization rather than patch only the mappable edits.
+    public func displayRanges(for edits: [SourceEdit]) -> [NSRange]? {
+        var ranges: [NSRange] = []
+        for edit in edits where edit.expected != edit.replacement {
+            guard let range = try? textRange(for: edit.range) else { return nil }
+            ranges.append(range)
+        }
+        return ranges
+    }
+
     // Sort and verify every original slice before mutating a copy of the bytes.
     // Merge adjacent edits so their inverse cannot contain coincident insertions.
     public func applying(_ edits: [SourceEdit]) throws -> (buffer: SourceBuffer, inverse: [SourceEdit]) {

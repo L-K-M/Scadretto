@@ -85,6 +85,15 @@ private func fixture(_ name: String) throws -> Data {
     }
 }
 
+@Test func unmappableEditAbortsTheDisplayPatch() throws {
+    let buffer = try SourceBuffer(bytes: Data("a\r\nb".utf8))
+    let betweenCRAndLF = SourceEdit(range: 2..<2, expected: Data(), replacement: Data("X".utf8))
+    #expect(buffer.displayRanges(for: [betweenCRAndLF]) == nil)
+    let normal = SourceEdit(range: 0..<1, expected: Data("a".utf8), replacement: Data("A".utf8))
+    #expect(try buffer.displayRanges(for: [normal]) == [NSRange(location: 0, length: 1)])
+    #expect(buffer.displayRanges(for: [normal, betweenCRAndLF]) == nil)
+}
+
 @Test func invalidEncodingsHaveAnOffset() throws {
     for (file, position) in [("invalid-utf8.scad", 12), ("truncated-utf8.scad", 12), ("utf16-bom.scad", 0)] {
         let invalid = try fixture(file)
