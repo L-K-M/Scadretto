@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="background" x1="180" y1="80" x2="850" y2="960" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#263943"/>
+      <stop offset="0.52" stop-color="#15242D"/>
+      <stop offset="1" stop-color="#0B141B"/>
+    </linearGradient>
+    <linearGradient id="top" x1="350" y1="250" x2="600" y2="470" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#C8F5EE"/>
+      <stop offset="1" stop-color="#69D4C7"/>
+    </linearGradient>
+    <linearGradient id="left" x1="300" y1="390" x2="490" y2="700" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#55BEB5"/>
+      <stop offset="1" stop-color="#26877F"/>
+    </linearGradient>
+    <linearGradient id="right" x1="700" y1="360" x2="560" y2="730" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F7C879"/>
+      <stop offset="1" stop-color="#DE8847"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="url(#background)"/>
+  <path d="M512 192 766 340 512 488 258 340Z" fill="url(#top)"/>
+  <path d="M258 340 512 488 512 776 258 628Z" fill="url(#left)"/>
+  <path d="M766 340 512 488 512 776 766 628Z" fill="url(#right)"/>
+  <path d="M512 192 766 340 766 628 512 776 258 628 258 340Z M512 488V776 M258 340 512 488 766 340"
+        fill="none" stroke="#E8FFFA" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="766" cy="490" r="43" fill="#FFF3D6" stroke="#15242D" stroke-width="18"/>
+</svg>

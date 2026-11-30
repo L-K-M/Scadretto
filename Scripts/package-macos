@@ -109,6 +109,9 @@ info_plist="$app/Contents/Info.plist"
   || fail "the app bundle does not report version $version."
 [[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$info_plist") == "$build" ]] \
   || fail "the app bundle does not report build $build."
+[[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$info_plist") == AppIcon \
+   && -f $app/Contents/Resources/AppIcon.icns ]] \
+  || fail "the app bundle is missing its AppIcon.icns."
 
 # Notices: the license files listed in Engine/licenses.lock, from the pinned sources.
 notices="$app/Contents/Resources/Licenses"
