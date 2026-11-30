@@ -4,10 +4,13 @@ import ScadrettoViewport
 
 @main
 @MainActor
-final class ScadrettoApp: NSObject, NSApplicationDelegate {
+final class ScadrettoApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var engineClient: EngineClient?
     private(set) var engineStartupError: String?
     private var settingsWindow: PreviewSettingsWindowController?
+    /// Filled from `NSDocumentController.recentDocumentURLs` each time the
+    /// File menu opens, so the hand-built menu still offers recent files.
+    private let recentMenu = NSMenu(title: "Open Recent")
 
     static func main() {
         let application = NSApplication.shared
@@ -72,6 +75,42 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         controller.showWindow(sender)
     }
 
+    // MARK: - Recent documents
+
+    func menuWillOpen(_ menu: NSMenu) {
+        guard menu === recentMenu else { return }
+        recentMenu.removeAllItems()
+        let recents = NSDocumentController.shared.recentDocumentURLs
+        guard !recents.isEmpty else {
+            let empty = recentMenu.addItem(withTitle: "No Recents", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            return
+        }
+        for url in recents.prefix(15) {
+            let item = recentMenu.addItem(withTitle: url.lastPathComponent, action: #selector(openRecent(_:)),
+                                          keyEquivalent: "")
+            item.target = self
+            item.representedObject = url
+            item.toolTip = url.path
+        }
+        recentMenu.addItem(.separator())
+        let clear = recentMenu.addItem(withTitle: "Clear Menu", action: #selector(clearRecentDocuments(_:)),
+                                       keyEquivalent: "")
+        clear.target = self
+    }
+
+    @objc private func openRecent(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
+            if let error { NSApp.presentError(error) }
+        }
+    }
+
+    @objc private func clearRecentDocuments(_ sender: NSMenuItem) {
+        NSDocumentController.shared.clearRecentDocuments(sender)
+        recentMenu.removeAllItems()
+    }
+
     private func makeMainMenu() -> NSMenu {
         let menu = NSMenu()
         let app = addMenu("Scadretto", to: menu)
@@ -91,6 +130,9 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         let open = file.addItem(withTitle: "Open…", action: #selector(NSDocumentController.openDocument(_:)),
                                 keyEquivalent: "o")
         open.target = documents
+        file.delegate = self
+        let recent = file.addItem(withTitle: "Open Recent", action: nil, keyEquivalent: "")
+        recent.submenu = recentMenu
         let window = file.addItem(withTitle: "New Window", action: #selector(ScadrettoDocument.newWindowForDocument(_:)),
                                   keyEquivalent: "n")
         window.keyEquivalentModifierMask = [.command, .option]
