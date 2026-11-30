@@ -295,6 +295,9 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
 
     var canRevealOccurrence: Bool { selectedInstance?.span != nil }
 
+    /// The occurrence whose row is selected, or nil while the scene is out of date.
+    var selectedInstanceID: UInt32? { selectedInstance?.id }
+
     private var selectedInstance: InstanceRecord? {
         guard current, instanceOutline.selectedRow >= 0 else { return nil }
         return (instanceOutline.item(atRow: instanceOutline.selectedRow) as? Item)?.instance

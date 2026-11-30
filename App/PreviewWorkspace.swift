@@ -63,6 +63,8 @@ final class PreviewWorkspace {
             viewport.setAccessibilityLabel("OpenSCAD viewport")
             let menu = NSMenu(title: "Viewport")
             menu.addItem(withTitle: "Frame Model", action: #selector(ScadrettoDocument.frameModel(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Frame Selection", action: #selector(ScadrettoDocument.frameSelection(_:)),
+                         keyEquivalent: "")
             menu.addItem(withTitle: "Orthographic Projection", action: #selector(ScadrettoDocument.toggleOrthographic(_:)),
                          keyEquivalent: "")
             menu.addItem(withTitle: "Show Edges", action: #selector(ScadrettoDocument.toggleEdges(_:)), keyEquivalent: "")
@@ -269,6 +271,18 @@ final class PreviewWorkspace {
         guard let scene, scene != loggedScene, scene == result?.requestID else { return }
         loggedScene = scene
         TimingLog.record("presented", at: time, ["requestID": scene.uuidString])
+    }
+
+    /// Whether a selected occurrence can be framed in the viewport.
+    var canFrameSelection: Bool {
+        guard let id = sidebar.selectedInstanceID, let geometry, geometry.bounds(of: id) != nil else { return false }
+        return true
+    }
+
+    /// Frames the selected occurrence, keeping the current orientation and projection.
+    func frameSelection() {
+        guard let id = sidebar.selectedInstanceID, let bounds = geometry?.bounds(of: id) else { return }
+        viewport?.frame(bounds)
     }
 
     /// Drops this window's selection display when the selection moves to another window.
