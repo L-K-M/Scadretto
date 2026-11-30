@@ -67,6 +67,10 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     private var saving = false
     /// An autosave held back by composition or a pending conflict, to retry once it clears.
     private var autosaveDeferred = false
+    /// A source gesture in progress, such as scrubbing a number in the editor. Its edits share
+    /// one undo step named by the label, and the preview waits for a pause in them. The step's
+    /// undo group opens with the first edit, because an empty group would still be an undo item.
+    private var sourceGesture: (label: String, opened: Bool)?
     /// A disk check waits for a running save or text composition to finish.
     private var diskCheckPending = false
     private var diskWindows: [NSWindowController] = []
@@ -532,6 +536,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     /// Replaces the whole text as a new starting point: no undo history, selection or edit that
     /// pointed into the old text survives.
     private func replaceSource(with buffer: SourceBuffer) throws {
+        endSourceGesture()
         try source.reload(buffer)
         featureSelection = nil
         activeEdit = nil
@@ -547,9 +552,12 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         history.removeAllActions()
     }
 
+    /// Applies a text change from a window as one undo step, named `label` or after the kind of
+    /// change. Returns whether the change reached the document.
+    @discardableResult
     func changeText(_ ranges: [NSRange], replacements: [String], coalescing: Bool,
-                    from window: SourceWindowController) {
-        guard ranges.count == replacements.count, let first = ranges.first else { return }
+                    from window: SourceWindowController, label: String? = nil) -> Bool {
+        guard ranges.count == replacements.count, let first = ranges.first else { return false }
         // Text composed in another window is committed first. The ranges here were measured
         // against the text before it, so this keystroke is dropped rather than misplaced.
         let composing = windows.filter { $0 !== window && $0.isComposing }
@@ -557,7 +565,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             for other in composing { other.finishComposition() }
             NSSound.beep()
             window.show(source.snapshot, selecting: nil)
-            return
+            return false
         }
         do {
             let edits = try zip(ranges, replacements).map {
@@ -568,10 +576,12 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             // ranges; the caret belongs after the replacement that starts last.
             let selection = TextReplacement.caret(afterReplacing: ranges, with: replacements)
                 ?? NSRange(location: first.location, length: 0)
-            try commit(edits, label: groupsTyping ? "Typing" : "Edit Source",
+            try commit(edits, label: label ?? (groupsTyping ? "Typing" : "Edit Source"),
                        selection: selection, in: window, coalescingFrom: groupsTyping ? first.location : nil)
+            return true
         } catch {
             presentError(error)
+            return false
         }
     }
 
@@ -600,6 +610,10 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             let manager = history
             if !manager.isUndoing && !manager.isRedoing {
                 record(.changeDone)
+                if sourceGesture?.opened == false {
+                    manager.beginUndoGrouping()
+                    sourceGesture?.opened = true
+                }
                 if location == nil || typingEnd != location {
                     endTypingGroup()
                     manager.beginUndoGrouping()
@@ -638,10 +652,29 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             other.show(snapshot, selecting: other === acting ? selection : nil, patch: patch)
         }
         showEdited()
-        preview?.schedule(snapshot, fileURL: fileURL, immediate: location == nil)
+        preview?.schedule(snapshot, fileURL: fileURL, immediate: location == nil && sourceGesture == nil)
         TimingLog.record("commit", at: mutated, [
             "revision": snapshot.revision, "label": label, "handlingMs": (CACurrentMediaTime() - began) * 1_000,
         ])
+    }
+
+    /// Starts a gesture whose edits, through `changeText`, form one undo step.
+    func beginSourceGesture(label: String) {
+        guard sourceGesture == nil else { return }
+        endTypingGroup()
+        sourceGesture = (label, false)
+    }
+
+    /// Ends the gesture's undo step and evaluates its final text at once. A gesture that changed
+    /// nothing leaves no undo step.
+    func endSourceGesture() {
+        guard let gesture = sourceGesture else { return }
+        sourceGesture = nil
+        // Reverting or reloading clears the history, open group included.
+        guard gesture.opened, history.groupingLevel > 0 else { return }
+        history.setActionName(gesture.label)
+        history.endUndoGrouping()
+        preview?.schedule(source.snapshot, fileURL: fileURL, immediate: true)
     }
 
     func endTypingGroup() {
@@ -984,6 +1017,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     }
 
     @IBAction func undoSource(_ sender: Any?) {
+        // Undo inside a gesture's open group would raise, so it waits for the gesture to end.
+        guard sourceGesture == nil else { return }
         finishComposition()
         endTypingGroup()
         guard history.canUndo else { return }
@@ -992,6 +1027,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     }
 
     @IBAction func redoSource(_ sender: Any?) {
+        guard sourceGesture == nil else { return }
         finishComposition()
         endTypingGroup()
         guard history.canRedo else { return }
@@ -1028,6 +1064,10 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             return viewport.canCompare && !viewport.isDraggingHandle
         }
         if item.action == #selector(exportSTL(_:)) { return canExportSTL }
+        if item.action == #selector(undoSource(_:)) || item.action == #selector(redoSource(_:)),
+           sourceGesture != nil {
+            return false
+        }
         if item.action == #selector(undoSource(_:)) {
             let typing = typingEnd != nil
             if let menu = item as? NSMenuItem {
@@ -1075,6 +1115,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     }
 
     override func close() {
+        endSourceGesture()
         endTypingGroup()
         preview?.close()
         if let activation { NotificationCenter.default.removeObserver(activation) }

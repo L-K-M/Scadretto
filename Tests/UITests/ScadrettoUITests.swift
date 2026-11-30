@@ -27,6 +27,46 @@ final class ScadrettoUITests: XCTestCase {
         XCTAssertTrue(shortcutLabel("No matching shortcuts").waitForExistence(timeout: 5))
     }
 
+    /// Command-dragging a number scrubs it through the document, and one Undo restores it.
+    @MainActor
+    func testCommandDragScrubsANumberAsOneUndoStep() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Scrub.scad")
+        try Data("cube(4444);\n".utf8).write(to: url)
+        let editor = open(url, in: app)
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 15)
+
+        // The literal spans columns 5 to 8 of the first line: the editor's 12 point inset and
+        // 5 point line padding, then 8.65 points a character of the 14 point monospaced font.
+        let origin = editor.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: 17 + 6.5 * 8.65, dy: 10 + 8.5))
+        // A Command-click that does not move changes nothing and leaves nothing to undo.
+        XCUIElement.perform(withKeyModifiers: .command) { start.click() }
+        app.menuBarItems["Edit"].click()
+        let undo = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Undo")).firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        XCTAssertFalse(undo.isEnabled, "A motionless Command-click must not add an undo step")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertEqual(editor.value as? String, "cube(4444);\n")
+
+        XCUIElement.perform(withKeyModifiers: .command) {
+            start.click(forDuration: 0.3, thenDragTo: start.withOffset(CGVector(dx: 60, dy: 0)))
+        }
+        let scrubbed = XCTNSPredicateExpectation(predicate: NSPredicate { element, _ in
+            guard let text = (element as? XCUIElement)?.value as? String,
+                  let value = Int(text.dropFirst(5).prefix { $0.isNumber }) else { return false }
+            return text.hasPrefix("cube(") && value > 4444
+        }, object: editor)
+        XCTAssertEqual(XCTWaiter.wait(for: [scrubbed], timeout: 8), .completed,
+                       "Dragging right must raise the literal. Got \(editor.value ?? "nothing")")
+        choose("Undo Change Number", from: "Edit", in: app)
+        waitForText("cube(4444);", in: editor)
+        XCTAssertEqual(editor.value as? String, "cube(4444);\n")
+    }
+
     @MainActor
     func testBothWorkspaceDividersResize() throws {
         let app = launch()
