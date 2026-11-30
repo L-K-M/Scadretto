@@ -8,6 +8,8 @@ public struct EngineEvaluation: Sendable {
     public let decodeTime: Duration
     public let peakWorkerBytes: UInt64
     public let log: String
+    /// The worker wrote more output than `log` keeps.
+    public let logTruncated: Bool
 }
 
 public actor EngineClient {
@@ -175,7 +177,7 @@ public actor EngineClient {
                                              sourceByteLength: UInt64(item.source.count))
             return EngineEvaluation(outcome: outcome, queueTime: queueTime, workerTime: report.elapsed,
                                     decodeTime: decodeStart.duration(to: .now), peakWorkerBytes: report.peakBytes,
-                                    log: report.log)
+                                    log: report.log, logTruncated: report.logTruncated)
         }.value
     }
 

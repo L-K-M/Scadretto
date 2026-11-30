@@ -90,6 +90,26 @@ final class ScadrettoUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
     }
 
+    /// The worker log opens in its own scrollable, copyable window. A healthy worker writes
+    /// nothing, since its messages travel in the result, and the window says so.
+    @MainActor
+    func testWorkerLogOpensInAWindow() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Logged Model.scad")
+        try Data("echo(\"first run\");\ncube(1);\n".utf8).write(to: url)
+        _ = open(url, in: app)
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 15)
+
+        choose("Show Worker Log…", from: "Model", in: app)
+        let log = app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", "Worker Log for")).firstMatch
+        XCTAssertTrue(log.waitForExistence(timeout: 5))
+        waitForText("The worker wrote nothing", in: log.textViews["workerLogText"].firstMatch)
+        XCTAssertTrue(log.buttons["copyWorkerLog"].exists)
+    }
+
     @MainActor
     func testBothWorkspaceDividersResize() throws {
         let app = launch()
