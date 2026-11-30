@@ -59,6 +59,17 @@ struct PreviewGeometry: Sendable {
 
     func center(of instanceID: UInt32) -> SIMD3<Double>? { extents[instanceID]?.center }
 
+    /// The world-space bounds of the given executed instances, or nil when
+    /// none of them has a verified extent. Used by Frame Selection.
+    func bounds(of instanceIDs: [UInt32]) -> ViewportBounds? {
+        var result: ViewportBounds?
+        for id in instanceIDs {
+            guard let bounds = extents[id] else { continue }
+            result = result.map { $0.including(bounds.min).including(bounds.max) } ?? bounds
+        }
+        return result
+    }
+
     /// Marks the rendered executions of the checked source expression, following a
     /// translation from its traced frame down to each operand that inherits it.
     func constellation(affected: [UInt32], selectedID: UInt32, value: Double,

@@ -55,6 +55,38 @@ final class ScadrettoUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
     }
 
+    /// Frame Selection reframes the selected instance, and the viewport always
+    /// carries the orientation gizmo.
+    @MainActor
+    func testFrameSelectionFramesTheSelectedInstance() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Frame Selection.scad")
+        try fixture("mounting-plate").write(to: url)
+        _ = open(url, in: app)
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 15)
+
+        let viewport = app.descendants(matching: .any)["viewport"].firstMatch
+        XCTAssertTrue(viewport.waitForExistence(timeout: 6))
+        try selectThirdBore(in: viewport, app: app)
+
+        // Move away from the model's initial framing, then ask for the selection.
+        viewport.pinch(withScale: 2.5, velocity: 1.0)
+        let start = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4))
+        let end = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45))
+        start.click(forDuration: 0.1, thenDragTo: end)
+        let moved = viewport.screenshot().pngRepresentation
+
+        choose("Frame Selection", from: "View", in: app)
+        let framed = viewport.screenshot().pngRepresentation
+        XCTAssertNotEqual(moved, framed, "Frame Selection must change the framing of the selected instance")
+
+        let gizmo = app.descendants(matching: .any)["orientationGizmo"].firstMatch
+        XCTAssertTrue(gizmo.waitForExistence(timeout: 5), "The viewport orientation gizmo must be present")
+    }
+
     /// A simulated 3D mouse turns the model in the front window, keeps turning it while the
     /// Settings window is in front, and stops when its input is switched off.
     @MainActor

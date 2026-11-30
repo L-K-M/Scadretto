@@ -1004,6 +1004,9 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         if item.action == #selector(revealSelectedInstance(_:)) {
             return keyEditor?.previewWorkspace.sidebar.canRevealOccurrence == true
         }
+        if item.action == #selector(frameSelection(_:)) {
+            return keyEditor?.previewWorkspace.viewport != nil
+        }
         if item.action == #selector(toggleConstellation(_:)) {
             guard let editor = keyEditor else { return false }
             return editor.canShowConstellation && !editor.isComposing
@@ -1333,6 +1336,17 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     }
 
     @IBAction func frameModel(_ sender: Any?) { keyEditor?.previewWorkspace.viewport?.frameAll() }
+
+    /// Frames the selected occurrence, or the whole model when nothing is
+    /// selected. The viewport keeps its orientation and projection mode.
+    @IBAction func frameSelection(_ sender: Any?) {
+        guard let workspace = keyEditor?.previewWorkspace, let viewport = workspace.viewport else { return }
+        if let id = featureSelection?.instanceID, let bounds = workspace.geometry?.bounds(of: [id]) {
+            viewport.frameSelection(bounds)
+        } else {
+            viewport.frameAll()
+        }
+    }
 
     @IBAction func standardView(_ sender: NSMenuItem) {
         let views = ViewportStandardView.allCases
