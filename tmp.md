@@ -111,8 +111,9 @@ the stop check and `process.run()`, and process exit before `run` installs its
 continuation. Both are prevented by actor isolation. `run` has no suspension
 between its initial check and the synchronous `withCheckedContinuation` closure,
 so `requestStop` and `didExit` cannot interleave in those windows. No extra
-locking or redundant stop checks are warranted. Immediate-exit and cancellation
-tests remain useful as ordinary regression coverage.
+locking or redundant stop checks are warranted. Add deterministic regression
+tests for cancellation before launch and immediate process exit so future
+refactors cannot silently invalidate this actor-isolation argument.
 
 ## B. Performance and scalability
 
