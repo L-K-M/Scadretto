@@ -1013,6 +1013,12 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             guard let viewport = keyEditor?.previewWorkspace.viewport else { return false }
             return viewport.canCompare && !viewport.isDraggingHandle
         }
+        if item.action == #selector(frameSelection(_:)) {
+            guard let id = featureSelection?.instanceID,
+                  let workspace = keyEditor?.previewWorkspace,
+                  workspace.geometry?.bounds(of: id) != nil else { return false }
+            return true
+        }
         if item.action == #selector(exportSTL(_:)) { return canExportSTL }
         if item.action == #selector(undoSource(_:)) {
             let typing = typingEnd != nil
@@ -1335,6 +1341,15 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     }
 
     @IBAction func frameModel(_ sender: Any?) { keyEditor?.previewWorkspace.viewport?.frameAll() }
+
+    /// Frames the selected occurrence's world bounds. The camera keeps its
+    /// orientation and projection, so the user's view direction is preserved.
+    @IBAction func frameSelection(_ sender: Any?) {
+        guard let id = featureSelection?.instanceID,
+              let workspace = keyEditor?.previewWorkspace,
+              let bounds = workspace.geometry?.bounds(of: id) else { return }
+        workspace.viewport?.frameBounds(bounds)
+    }
 
     @IBAction func standardView(_ sender: NSMenuItem) {
         let views = ViewportStandardView.allCases

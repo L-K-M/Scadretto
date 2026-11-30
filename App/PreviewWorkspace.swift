@@ -63,6 +63,8 @@ final class PreviewWorkspace {
             viewport.setAccessibilityLabel("OpenSCAD viewport")
             let menu = NSMenu(title: "Viewport")
             menu.addItem(withTitle: "Frame Model", action: #selector(ScadrettoDocument.frameModel(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Frame Selection",
+                         action: #selector(ScadrettoDocument.frameSelection(_:)), keyEquivalent: "")
             menu.addItem(withTitle: "Orthographic Projection", action: #selector(ScadrettoDocument.toggleOrthographic(_:)),
                          keyEquivalent: "")
             menu.addItem(withTitle: "Show Edges", action: #selector(ScadrettoDocument.toggleEdges(_:)), keyEquivalent: "")

@@ -301,6 +301,14 @@ public final class ViewportView: MTKView {
         hasAutoFramed = true
     }
 
+    /// Frames one instance's world bounds, keeping the current camera
+    /// orientation and projection. Used by View > Frame Selection.
+    public func frameBounds(_ bounds: ViewportBounds) {
+        guard self.bounds.width > 0, self.bounds.height > 0, bounds.radius > 0 else { return }
+        camera.frameAll(bounds, aspect: boundsAspect)
+        hasAutoFramed = true
+    }
+
     /// Aims the camera along a standard view direction, keeping the current
     /// center and zoom.
     public func setStandardView(_ view: ViewportStandardView) {
