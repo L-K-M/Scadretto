@@ -1020,6 +1020,9 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         if item.action == #selector(frameSelection(_:)) {
             return keyEditor?.previewWorkspace.viewport != nil
         }
+        if item.action == #selector(revealInModel(_:)) {
+            return keyEditor?.currentSyntax != nil && keyEditor?.previewWorkspace.result != nil
+        }
         if item.action == #selector(toggleConstellation(_:)) {
             guard let editor = keyEditor else { return false }
             return editor.canShowConstellation && !editor.isComposing
@@ -1361,6 +1364,37 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             viewport.frameSelection(bounds)
         } else {
             viewport.frameAll()
+        }
+    }
+
+    @IBAction func revealInModel(_ sender: Any?) {
+        guard let controller = keyEditor, let syntax = controller.currentSyntax,
+              let result = controller.previewWorkspace.result,
+              preview?.acceptsNavigation(from: result) == true,
+              let scene = result.scene,
+              let mainFile = result.files.first(where: { $0.kind == .main }) else { return }
+        guard let caret = try? source.buffer.byteRange(for: controller.selection) else { return }
+        let offset = caret.isEmpty && caret.lowerBound > 0 ? caret.lowerBound - 1 : caret.lowerBound
+        guard let call = syntax.calls.filter({ $0.statement.contains(offset) })
+            .min(by: { $0.statement.count < $1.statement.count }) else {
+            controller.previewWorkspace.sidebar.inspector.showMessage("Place the caret in an evaluated module call.")
+            return
+        }
+        let matches = scene.instances.filter {
+            $0.span?.fileID == mainFile.id && $0.span?.start == UInt64(call.call.lowerBound)
+        }
+        let workspace = controller.previewWorkspace
+        if matches.count == 1, let id = matches.first?.id {
+            selectFeature(id, at: nil)
+        } else if !matches.isEmpty {
+            selectFeature(nil, at: nil)
+            workspace.sidebar.showCandidates(matches.map(\.id))
+            workspace.sidebar.inspector.show(DiameterInspection(
+                title: "Source occurrence",
+                detail: "This call generates \(matches.count) instances. Choose one to inspect."
+            ))
+        } else {
+            workspace.sidebar.inspector.showMessage("This source call has no instance in the current preview.")
         }
     }
 
