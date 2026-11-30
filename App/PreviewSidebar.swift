@@ -456,9 +456,11 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
         if let originalFieldValue {
+            textView.string = originalFieldValue
             field.stringValue = originalFieldValue
         }
         self.originalFieldValue = nil
+        field.window?.makeFirstResponder(nil)
         showMessage(inspection?.detail ?? "")
         return true
     }
