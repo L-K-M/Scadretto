@@ -131,3 +131,33 @@ private func fixture(_ name: String) throws -> Data {
     #expect(document.revision == 6)
     #expect(peer.revision == 0)
 }
+
+@Test func lineRangesCoverEveryDisplayLine() throws {
+    let plain = try SourceBuffer(bytes: Data("a\nb\nc".utf8))
+    #expect(plain.lineCount == 3)
+    #expect(plain.lineRange(atLine: 1) == NSRange(location: 0, length: 1))
+    #expect(plain.lineRange(atLine: 2) == NSRange(location: 2, length: 1))
+    #expect(plain.lineRange(atLine: 3) == NSRange(location: 4, length: 1))
+    #expect(plain.lineRange(atLine: 4) == nil)
+    #expect(plain.lineRange(atLine: 0) == nil)
+
+    let trailing = try SourceBuffer(bytes: Data("a\n".utf8))
+    #expect(trailing.lineCount == 2)
+    #expect(trailing.lineRange(atLine: 1) == NSRange(location: 0, length: 1))
+    #expect(trailing.lineRange(atLine: 2) == NSRange(location: 2, length: 0))
+
+    let empty = try SourceBuffer()
+    #expect(empty.lineCount == 1)
+    #expect(empty.lineRange(atLine: 1) == NSRange(location: 0, length: 0))
+
+    let mixed = try SourceBuffer(bytes: Data("\u{FEFF}🔧\nnext\r\nfinal".utf8))
+    #expect(mixed.displayText == "🔧\nnext\nfinal")
+    #expect(mixed.lineCount == 3)
+    #expect(mixed.lineRange(atLine: 1) == NSRange(location: 0, length: 2))
+    #expect(mixed.lineRange(atLine: 2) == NSRange(location: 3, length: 4))
+    #expect(mixed.lineRange(atLine: 3) == NSRange(location: 8, length: 5))
+
+    let separators = try SourceBuffer(bytes: Data("first\u{2028}second\u{2029}last".utf8))
+    #expect(separators.lineCount == 3)
+    #expect(separators.lineRange(atLine: 2) == NSRange(location: 6, length: 6))
+}

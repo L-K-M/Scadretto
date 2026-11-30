@@ -1026,6 +1026,17 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         if item.action == #selector(revertToLastSaved(_:)) {
             return fileURL != nil && (isDocumentEdited || hasUnautosavedChanges)
         }
+        if item.action == #selector(toggleWrapLines(_:)) {
+            if let menu = item as? NSMenuItem {
+                menu.state = keyEditor?.wrapsLines == true ? .on : .off
+            }
+        }
+        if item.action == #selector(setEditorFontSize(_:)) {
+            if let menu = item as? NSMenuItem, let size = menu.representedObject as? NSNumber {
+                let current = keyEditor?.fontSize ?? SourceWindowController.defaultFontSize
+                menu.state = abs(current - CGFloat(size.doubleValue)) < 0.01 ? .on : .off
+            }
+        }
         return super.validateUserInterfaceItem(item)
     }
 
@@ -1373,6 +1384,40 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         UserDefaults.standard.set(step, forKey: "dragSnapIncrement")
         keyEditor?.previewWorkspace.showSnap()
         refreshInspector()
+    }
+
+    @IBAction func toggleWrapLines(_ sender: Any?) {
+        let newValue = !UserDefaults.standard.bool(forKey: SourceWindowController.wrapsLinesKey)
+        UserDefaults.standard.set(newValue, forKey: SourceWindowController.wrapsLinesKey)
+        for window in windows { window.wrapsLines = newValue }
+        if let item = sender as? NSMenuItem { item.state = newValue ? .on : .off }
+    }
+
+    @IBAction func setEditorFontSize(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem, let size = item.representedObject as? NSNumber else { return }
+        let value = min(max(CGFloat(size.doubleValue), SourceWindowController.fontSizeRange.lowerBound),
+                        SourceWindowController.fontSizeRange.upperBound)
+        UserDefaults.standard.set(Double(value), forKey: SourceWindowController.fontSizeKey)
+        for window in windows { window.fontSize = value }
+    }
+
+    @IBAction func goToLine(_ sender: Any?) {
+        guard let window = keyEditor?.window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Go to Line"
+        alert.informativeText = "Enter a line number between 1 and \(source.snapshot.buffer.lineCount)."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 140, height: 22))
+        field.placeholderString = "Line number"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Go")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            let line = field.integerValue
+            guard line > 0 else { return }
+            self.keyEditor?.goToLine(line)
+        }
+        field.selectText(nil)
     }
 
     @IBAction func showWorkerLog(_ sender: Any?) {

@@ -122,6 +122,10 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
                                    keyEquivalent: "f")
         replace.keyEquivalentModifierMask = [.command, .option]
         replace.tag = NSTextFinder.Action.showReplaceInterface.rawValue
+        let goToLine = edit.addItem(withTitle: "Go to Line…",
+                                    action: #selector(ScadrettoDocument.goToLine(_:)),
+                                    keyEquivalent: "l")
+        goToLine.keyEquivalentModifierMask = [.command]
 
         let view = addMenu("View", to: menu)
         view.addItem(withTitle: "Frame Model", action: #selector(ScadrettoDocument.frameModel(_:)), keyEquivalent: "0")
@@ -138,6 +142,15 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         view.addItem(withTitle: "Show Axes", action: #selector(ScadrettoDocument.toggleAxes(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Swap Orbit and Pan", action: #selector(ScadrettoDocument.toggleOrbitPan(_:)),
                      keyEquivalent: "")
+        view.addItem(withTitle: "Wrap Lines", action: #selector(ScadrettoDocument.toggleWrapLines(_:)),
+                     keyEquivalent: "")
+        let fontSizes = addMenu("Editor Font", to: view)
+        for size in [11.0, 12.0, 13.0, 14.0, 16.0, 18.0, 20.0, 24.0] {
+            let item = fontSizes.addItem(withTitle: "\(Int(size)) pt",
+                                        action: #selector(ScadrettoDocument.setEditorFontSize(_:)),
+                                        keyEquivalent: "")
+            item.representedObject = NSNumber(value: size)
+        }
         let snap = addMenu("Drag Snap", to: view)
         for (title, step) in [("Off", 0.0), ("0.25 model units", 0.25), ("0.5 model units", 0.5), ("1 model unit", 1.0)] {
             snap.addItem(withTitle: title, action: #selector(ScadrettoDocument.setDragSnap(_:)),
