@@ -36,6 +36,24 @@ import Testing
     #expect(updated.revision == 1)
 }
 
+@Test @MainActor func incrementalParseTracksSmallEditsAcrossLines() async throws {
+    let first = "cube(1);\ntranslate([2, 0, 0]) sphere(r = 3);\n"
+    let second = "cube(10);\ntranslate([2, 0, 0]) sphere(r = 30);\n"
+    let document = SourceDocument(buffer: try SourceBuffer(bytes: Data(first.utf8)))
+    let parser = SyntaxParser()
+    _ = try await parser.parse(document.snapshot)
+
+    try document.reload(try SourceBuffer(bytes: Data(second.utf8)))
+    let syntax = try await parser.parse(document.snapshot)
+    let bytes = Data(second.utf8)
+    #expect(syntax.revision == 1)
+    #expect(syntax.ranges.contains { $0.kind == .number && bytes.subdata(in: $0.range) == Data("10".utf8) })
+    #expect(syntax.ranges.contains { $0.kind == .number && bytes.subdata(in: $0.range) == Data("30".utf8) })
+    #expect(!syntax.ranges.contains { $0.range == span(of: "1", in: Data(first.utf8)) })
+    let sphere = try #require(syntax.calls.first { bytes.subdata(in: $0.name) == Data("sphere".utf8) })
+    #expect(sphere.call == span(of: "sphere(r = 30)", in: bytes))
+}
+
 @Test @MainActor func acceptsEmptyDocuments() async throws {
     let document = SourceDocument(buffer: try SourceBuffer())
     let result = try await SyntaxParser().parse(document.snapshot)
