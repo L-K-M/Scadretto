@@ -740,9 +740,11 @@ private final class SourceTextView: NSTextView, SourceEditingActions {
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
-        // A typed closing brace that starts its line moves out to the block's indentation.
+        // A typed closing brace that starts its line moves out to the block's indentation. Only a
+        // key press counts: a pasted, dropped or service-inserted brace goes in as it is.
         if acceptsCommands, replacementRange.location == NSNotFound, (string as? String) == "}",
-           let controller,
+           let event = NSApp.currentEvent, event.type == .keyDown, event.characters == "}",
+           event.modifierFlags.intersection([.command, .control]).isEmpty, let controller,
            let change = EditorCommands.closingBrace(in: self.string, selection: selectedRange(),
                                                     unit: controller.indentUnit) {
             controller.perform(change, label: "Typing", coalescing: true)

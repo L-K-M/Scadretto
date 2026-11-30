@@ -61,6 +61,9 @@ private func result(_ change: EditorChange?, on text: String) -> String? {
     let (word, selected) = marked("a<bc>d")
     #expect(result(EditorCommands.tab(in: word, selection: selected, unit: "    "), on: word) == "a   |d",
             "A selection within one line is replaced, as typing a tab would")
+    let (emoji, afterEmoji) = marked("😀|")
+    #expect(result(EditorCommands.tab(in: emoji, selection: afterEmoji, unit: "    "), on: emoji) == "😀   |",
+            "An emoji is one column")
     let (plain, caret) = marked("ab|c")
     #expect(result(EditorCommands.tab(in: plain, selection: caret, unit: "    "), on: plain) == "ab  |c")
     #expect(result(EditorCommands.tab(in: plain, selection: caret, unit: "\t"), on: plain) == "ab\t|c")

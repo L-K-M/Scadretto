@@ -75,7 +75,8 @@ public enum EditorCommands {
         let string = text as NSString
         if spansLines(selection, in: string) { return shiftRight(in: text, selection: selection, unit: unit) }
         let lineStart = string.lineRange(for: NSRange(location: selection.location, length: 0)).location
-        let column = selection.location - lineStart
+        // Columns count characters, so an emoji before the caret is one column, not two units.
+        let column = string.substring(with: NSRange(location: lineStart, length: selection.location - lineStart)).count
         let insertion = unit == "\t" ? "\t" : String(repeating: " ", count: unit.count - column % unit.count)
         return EditorChange(ranges: [selection], replacements: [insertion],
                             selection: NSRange(location: selection.location + insertion.utf16.count, length: 0))
