@@ -687,6 +687,15 @@ struct TextDelta {
     }
 }
 
+private extension String {
+    var normalizedEditorSeparators: String {
+        replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{2028}", with: "\n")
+            .replacingOccurrences(of: "\u{2029}", with: "\n")
+    }
+}
+
 private final class LineRuler: NSRulerView {
     private weak var editor: NSTextView?
     private let lineNumber: (Int) -> Int
