@@ -4,6 +4,7 @@ import ScadrettoCore
 import ScadrettoEngineClient
 import ScadrettoPlanning
 import ScadrettoViewport
+import UniformTypeIdentifiers
 
 private struct DocumentIO: Sendable {
     var pendingRead: SourceBuffer?
@@ -1026,6 +1027,10 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         if item.action == #selector(revertToLastSaved(_:)) {
             return fileURL != nil && (isDocumentEdited || hasUnautosavedChanges)
         }
+        if item.action == #selector(exportSTL(_:)) {
+            guard let result = keyEditor?.previewWorkspace.result else { return false }
+            return preview?.acceptsNavigation(from: result) == true && result.scene?.mesh != nil
+        }
         return super.validateUserInterfaceItem(item)
     }
 
@@ -1382,6 +1387,54 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         let details = preview?.log ?? ""
         alert.informativeText = details.isEmpty ? "The worker has no process log for this evaluation." : String(details.prefix(4096))
         alert.beginSheetModal(for: window)
+    }
+
+    @IBAction func exportSTL(_ sender: Any?) {
+        guard let controller = keyEditor, let window = controller.window,
+              let result = controller.previewWorkspace.result,
+              preview?.acceptsNavigation(from: result) == true,
+              let mesh = result.scene?.mesh else {
+            NSSound.beep()
+            return
+        }
+        let panel = NSSavePanel()
+        panel.title = "Export STL"
+        panel.nameFieldLabel = "Export"
+        panel.nameFieldStringValue = URL(fileURLWithPath: displayName ?? fileName)
+            .deletingPathExtension().lastPathComponent + ".stl"
+        panel.canCreateDirectories = true
+        if let type = UTType(filenameExtension: "stl") { panel.allowedContentTypes = [type] }
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            guard self.preview?.acceptsNavigation(from: result) == true,
+                  controller.previewWorkspace.result?.requestID == result.requestID else {
+                self.presentExportError("The preview changed while the Export panel was open. Export again from the current model.")
+                return
+            }
+            Task { [weak self] in
+                do {
+                    let data = try await Task.detached(priority: .userInitiated) {
+                        try STLExporter.data(mesh: mesh)
+                    }.value
+                    try await Task.detached(priority: .utility) {
+                        try data.write(to: url, options: .atomic)
+                    }.value
+                } catch {
+                    self?.presentExportError(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func presentExportError(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "Could not export STL"
+        alert.informativeText = message
+        if let window = keyEditor?.window {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
+        }
     }
 
     private func reveal(file: UInt32, span: WireSpan?, in result: EvaluationResult) {

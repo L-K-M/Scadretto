@@ -3,6 +3,40 @@ import XCTest
 
 final class ScadrettoUITests: XCTestCase {
     @MainActor
+    func testExportSTLWritesTheAcceptedPreview() throws {
+        let app = launch()
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Export.scad")
+        try Data("cube(2);\n".utf8).write(to: url)
+        _ = open(url, in: app)
+        waitForText("Preview ready · 12 triangles", in: app.staticTexts["renderStatus"].firstMatch, timeout: 15)
+
+        choose("Export STL…", from: "File", in: app)
+        let panel = app.sheets.firstMatch
+        let export = panel.buttons["Export"].firstMatch
+        XCTAssertTrue(export.waitForExistence(timeout: 8))
+        panel.typeKey("g", modifierFlags: [.command, .shift])
+        let path = panel.sheets.firstMatch.textFields.firstMatch
+        XCTAssertTrue(path.waitForExistence(timeout: 5))
+        enterPath(directory.path, into: path)
+        XCTAssertTrue(path.waitForNonExistence(timeout: 5))
+        export.click()
+
+        let output = directory.appending(path: "Export.stl")
+        let expectedSize = 84 + 50 * 12
+        let predicate = NSPredicate { _, _ in
+            let size = (try? FileManager.default.attributesOfItem(atPath: output.path)[.size] as? Int) ?? 0
+            return size == expectedSize
+        }
+        let exported = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [exported], timeout: 8), .completed)
+        let data = try Data(contentsOf: output)
+        XCTAssertEqual(data.count, expectedSize)
+        XCTAssertEqual(data.subdata(in: 80..<84).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }, 12)
+    }
+
+    @MainActor
     func testBothWorkspaceDividersResize() throws {
         let app = launch()
         defer { app.terminate() }

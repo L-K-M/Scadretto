@@ -100,6 +100,7 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         let saveAs = file.addItem(withTitle: "Save As…", action: #selector(NSDocument.saveAs(_:)),
                                   keyEquivalent: "s")
         saveAs.keyEquivalentModifierMask = [.command, .shift]
+        file.addItem(withTitle: "Export STL…", action: #selector(ScadrettoDocument.exportSTL(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Revert to Saved", action: #selector(ScadrettoDocument.revertToLastSaved(_:)),
                      keyEquivalent: "")
 
