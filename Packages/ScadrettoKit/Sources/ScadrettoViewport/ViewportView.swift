@@ -49,6 +49,7 @@ public enum ViewportShader {
 /// | Imprecise scroll (mouse wheel) | Zoom about cursor | same |
 /// | Pinch (`magnify`) | Zoom about cursor | same |
 /// | 3D mouse (`setNavigationMotion`) | Model follows the cap: pan, zoom, rotate | same |
+/// | Arrow keys, Shift-arrows, `+` and `-` with focus | Orbit, pan, zoom one step (`ViewportKeyboardNavigation`) | same |
 ///
 /// Orbit drags scale by view height: one viewport height of drag is one full
 /// revolution. Imprecise scroll zooms by `exp(deltaY * 0.2)`. Momentum-phase
@@ -678,6 +679,19 @@ public final class ViewportView: MTKView {
         }
         if event.keyCode == kVK_Space, canCompare, event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
             if !event.isARepeat { beginTemporaryComparison() }
+            return
+        }
+        if handleDragState == nil, !isComparing, bounds.width > 0, bounds.height > 0,
+           let step = ViewportKeyboardNavigation.step(
+               keyCode: Int(event.keyCode), characters: event.charactersIgnoringModifiers,
+               shift: event.modifierFlags.contains(.shift),
+               otherModifiers: !event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+               viewSize: bounds.size) {
+            switch step {
+            case .orbit(let yaw, let pitch): camera.orbit(yaw: yaw, pitch: pitch)
+            case .pan(let delta): camera.panByScreenDelta(delta, transform: viewportTransform())
+            case .zoom(let factor): zoomBy(factor: factor, anchoredAt: CGPoint(x: bounds.midX, y: bounds.midY))
+            }
             return
         }
         super.keyDown(with: event)

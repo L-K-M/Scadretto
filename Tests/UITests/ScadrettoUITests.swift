@@ -114,6 +114,30 @@ final class ScadrettoUITests: XCTestCase {
         XCTAssertLessThan(viewport.frame.maxX, afterLeftDrag.maxX - 50, "Dragging left must widen the inspector")
     }
 
+    /// With the model focused, the arrow keys orbit and + zooms, so the view needs no pointer.
+    @MainActor
+    func testKeyboardNavigatesTheFocusedViewport() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Keyboard Navigation.scad")
+        try fixture("mounting-plate").write(to: url)
+        _ = open(url, in: app)
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 15)
+
+        let viewport = app.descendants(matching: .any)["viewport"].firstMatch
+        XCTAssertTrue(viewport.waitForExistence(timeout: 6))
+        // An empty corner focuses the model without selecting part of it.
+        viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.96)).click()
+        let initial = viewport.screenshot().pngRepresentation
+        viewport.typeKey(.leftArrow, modifierFlags: [])
+        let orbited = viewport.screenshot().pngRepresentation
+        XCTAssertNotEqual(initial, orbited, "An arrow key must orbit the focused model")
+        viewport.typeText("+")
+        XCTAssertNotEqual(orbited, viewport.screenshot().pngRepresentation, "+ must zoom the focused model")
+    }
+
     @MainActor
     func testViewportNavigationFromMenuAndMouse() throws {
         let app = launch()
