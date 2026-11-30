@@ -114,6 +114,36 @@ final class ScadrettoUITests: XCTestCase {
         XCTAssertLessThan(viewport.frame.maxX, afterLeftDrag.maxX - 50, "Dragging left must widen the inspector")
     }
 
+    /// A second document opens cascaded from the first instead of covering it, and a new window
+    /// gives the source pane room for a typical line rather than its minimum width.
+    @MainActor
+    func testDocumentWindowsCascadeWithReadableSource() throws {
+        let app = launch(fixedWindowLayout: false)
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appending(path: "First Window.scad")
+        let second = directory.appending(path: "Second Window.scad")
+        try fixture("mounting-plate").write(to: first)
+        try Data("cube(2);\n".utf8).write(to: second)
+
+        _ = open(first, in: app)
+        let firstWindow = app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", "First Window")).firstMatch
+        XCTAssertTrue(firstWindow.waitForExistence(timeout: 5))
+        let firstFrame = firstWindow.frame
+        let editor = sourceEditor(for: first, in: app)
+        XCTAssertGreaterThan(editor.frame.width, 0.3 * firstFrame.width,
+                             "A new window must give the source pane about a third of its width")
+
+        _ = open(second, in: app)
+        let secondWindow = app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", "Second Window")).firstMatch
+        XCTAssertTrue(secondWindow.waitForExistence(timeout: 5))
+        let secondFrame = secondWindow.frame
+        XCTAssertNotEqual(secondFrame.origin, firstFrame.origin, "The second window must not cover the first")
+        XCTAssertGreaterThan(secondFrame.minX, firstFrame.minX, "Windows cascade to the right")
+        XCTAssertGreaterThan(secondFrame.minY, firstFrame.minY, "Windows cascade downward")
+    }
+
     @MainActor
     func testViewportNavigationFromMenuAndMouse() throws {
         let app = launch()
@@ -2134,14 +2164,17 @@ final class ScadrettoUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(arguments: [String] = [], autosaveDelay: TimeInterval = 600) -> XCUIApplication {
+    private func launch(arguments: [String] = [], autosaveDelay: TimeInterval = 600,
+                        fixedWindowLayout: Bool = true) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         // Each test opens its own documents rather than the last test's windows and starts from
         // the default library folders and preview time limit. Autosave waits ten minutes unless a
-        // test asks for it, so unsaved edits stay unsaved while it runs.
+        // test asks for it, so unsaved edits stay unsaved while it runs. The fixed window layout
+        // keeps the 608 × 638 point viewport that the projected model points were measured in.
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-ScadrettoResetPreviewSettings", "YES",
-                                "-ScadrettoAutosaveDelay", String(autosaveDelay)] + arguments
+                                "-ScadrettoAutosaveDelay", String(autosaveDelay)]
+            + (fixedWindowLayout ? ["-ScadrettoFixedWindowLayout", "YES"] : []) + arguments
         // A failed assertion ends a test without running its defer blocks.
         addTeardownBlock { await MainActor.run { app.terminate() } }
         app.launch()

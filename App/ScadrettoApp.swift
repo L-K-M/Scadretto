@@ -24,10 +24,12 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         // AppKit uses the first document controller initialized at launch as its shared one.
         _ = ScadrettoDocumentController()
         UserDefaults.standard.register(defaults: ["showsAxes": true])
-        // UI tests start from the default library folders, time limit and 3D mouse settings.
+        // UI tests start from the default library folders, time limit, 3D mouse settings and
+        // window layout.
         if UserDefaults.standard.bool(forKey: "ScadrettoResetPreviewSettings") {
             PreviewSettings.shared.reset()
             ThreeDMouseController.resetSettings()
+            DocumentWindowLayout.reset()
         }
         // A hidden default lets UI tests shorten or postpone in-place autosave. Without it AppKit
         // keeps its own schedule, about 15 seconds after an edit on macOS 27.

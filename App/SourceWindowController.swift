@@ -12,7 +12,7 @@ struct ConstellationMarker {
 }
 
 final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSplitViewDelegate, NSToolbarDelegate {
-    private static let minimumPaneWidths: [CGFloat] = [310, 240, 200]
+    private static let minimumPaneWidths = DocumentWindowLayout.minimumPaneWidths
 
     private weak var sourceDocument: ScadrettoDocument?
     private let editor = SourceTextView(usingTextLayoutManager: false)
@@ -25,6 +25,9 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var mirroring = false
     private var ruler: LineRuler?
     private var didResetInitialScroll = false
+    /// The first layout gives the panes their starting widths; later ones keep the user's.
+    private var didApplyInitialPaneWidths = false
+    private var layoutObservers: [any NSObjectProtocol] = []
     private struct SourceRelationship {
         let scene: UUID
         let token: NSRange
@@ -59,15 +62,15 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         windowNumber = (document.windowControllers.compactMap { ($0 as? SourceWindowController)?.windowNumber }
             .max() ?? 0) + 1
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1120, height: 690),
+            contentRect: NSRect(origin: .zero, size: DocumentWindowLayout.contentSize()),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         super.init(window: window)
         window.toolbar = makeToolbar()
-        window.minSize = NSSize(width: 780, height: 390)
-        window.center()
+        window.minSize = DocumentWindowLayout.minimumWindowSize
+        DocumentWindowLayout.place(window)
         configureEditor()
 
         scroll.hasVerticalScroller = true
@@ -116,6 +119,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         window.initialFirstResponder = editor
         window.acceptsMouseMovedEvents = true
         previewWorkspace.viewport?.onOverlayGeometryChange = { [weak self] in self?.updateConstellation() }
+        observeLayout(of: window)
     }
 
     required init?(coder: NSCoder) {
@@ -235,6 +239,41 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         resetSourceScroll()
     }
 
+    /// Remembers the size and pane widths the user leaves this window with, for the next window.
+    private func observeLayout(of window: NSWindow) {
+        let center = NotificationCenter.default
+        layoutObservers.append(center.addObserver(
+            forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.rememberLayout() } })
+        layoutObservers.append(center.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.rememberLayout()
+                self.layoutObservers.forEach(NotificationCenter.default.removeObserver)
+                self.layoutObservers.removeAll()
+            }
+        })
+    }
+
+    private func rememberLayout(includingWindow: Bool = true) {
+        guard didApplyInitialPaneWidths, let window else { return }
+        // A full-screen window's size describes the screen, not a size to open the next one at.
+        let size = includingWindow && !window.styleMask.contains(.fullScreen)
+            ? window.contentRect(forFrameRect: window.frame).size : nil
+        DocumentWindowLayout.remember(contentSize: size, panes: .init(source: scroll.frame.width,
+                                                                      sidebar: previewWorkspace.sidebar.frame.width))
+    }
+
+    /// The `didResizeSubviewsNotification` key AppKit adds only when the user drags a divider.
+    private static let draggedDividerKey = "NSSplitViewDividerIndex"
+
+    func splitViewDidResizeSubviews(_ notification: Notification) {
+        guard notification.userInfo?[Self.draggedDividerKey] != nil else { return }
+        rememberLayout(includingWindow: false)
+    }
+
     // Keep pane width limits in the split view delegate so Auto Layout cannot undo divider drags.
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat,
                    ofSubviewAt dividerIndex: Int) -> CGFloat {
@@ -260,6 +299,12 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
         let source = scroll
         let inspector = previewWorkspace.sidebar
+        if !didApplyInitialPaneWidths {
+            didApplyInitialPaneWidths = true
+            let widths = DocumentWindowLayout.initialPaneWidths(forAvailableWidth: availableWidth)
+            source.frame.size.width = widths.source
+            inspector.frame.size.width = widths.sidebar
+        }
         let minimumSource = Self.minimumPaneWidths[0]
         let minimumInspector = Self.minimumPaneWidths[2]
         let sourceExtra = max(0, source.frame.width - minimumSource)
