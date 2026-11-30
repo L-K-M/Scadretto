@@ -260,6 +260,8 @@ final class DocumentPreview {
     /// The last accepted mesh's statistics, prepared off the main actor.
     private(set) var statistics: ModelStatistics?
     private(set) var log = ""
+    /// The worker wrote more than `log` keeps.
+    private(set) var logTruncated = false
 
     init(engine: EngineClient?, startupError: String?) {
         self.engine = engine
@@ -321,6 +323,7 @@ final class DocumentPreview {
         currentID = id
         guard let engine else {
             log = startupError ?? "The OpenSCAD preview service could not start."
+            logTruncated = false
             onUpdate?(.failure(log))
             return
         }
@@ -372,6 +375,7 @@ final class DocumentPreview {
                 outcome = evaluation.outcome
                 statistics = prepared.geometry?.statistics
                 log = evaluation.log
+                logTruncated = evaluation.logTruncated
                 switch evaluation.outcome {
                 case .rendered, .empty: lastGood = result
                 case .modelError, .unsupportedDimension: break
@@ -390,6 +394,7 @@ final class DocumentPreview {
                 guard let self, currentID == id, !Task.isCancelled else { return }
                 if case EngineFailure.crashed(_, let logs) = error { log = logs }
                 else { log = error.localizedDescription }
+                logTruncated = false
                 onUpdate?(.failure(error.localizedDescription))
             }
         }

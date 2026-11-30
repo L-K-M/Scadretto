@@ -71,6 +71,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     private var diskCheckPending = false
     private var diskWindows: [NSWindowController] = []
     private var statisticsWindow: ModelStatisticsWindowController?
+    private var workerLogWindow: WorkerLogWindowController?
     private var activation: (any NSObjectProtocol)?
     private var dependencyEdits: (any NSObjectProtocol)?
     /// Included and used files of the latest outcome, by resolved path.
@@ -173,6 +174,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             }
             refreshInspector()
             if case .outcome(let outcome, _) = phase { noteDependencies(of: outcome.result) }
+            // Through the property: the local `preview` would retain itself through this closure.
+            if let preview = self.preview { workerLogWindow?.show(log: preview.log, truncated: preview.logTruncated) }
             if let statisticsWindow, case .outcome(let outcome, let geometry) = phase {
                 let scene = outcome.result.scene
                 statisticsWindow.update(stats: geometry?.statistics,
@@ -1095,6 +1098,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         diskWindows = []
         statisticsWindow?.close()
         statisticsWindow = nil
+        workerLogWindow?.close()
+        workerLogWindow = nil
         super.close()
         // Unsaved text discarded here no longer differs from the file.
         NotificationCenter.default.post(name: Self.fileTextDidChange, object: self)
@@ -1471,13 +1476,16 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         refreshInspector()
     }
 
+    /// Shows the worker's output for the latest evaluation in a window that follows later ones.
     @IBAction func showWorkerLog(_ sender: Any?) {
-        guard let window = keyEditor?.window else { return }
-        let alert = NSAlert()
-        alert.messageText = "OpenSCAD Worker Log"
-        let details = preview?.log ?? ""
-        alert.informativeText = details.isEmpty ? "The worker has no process log for this evaluation." : String(details.prefix(4096))
-        alert.beginSheetModal(for: window)
+        let window = workerLogWindow ?? WorkerLogWindowController()
+        workerLogWindow = window
+        window.window?.title = "Worker Log for \(fileName)"
+        window.show(log: preview?.log ?? "", truncated: preview?.logTruncated ?? false)
+        if workerLogWindow?.window?.isVisible != true, let main = keyEditor?.window {
+            window.window?.setFrameTopLeftPoint(NSPoint(x: main.frame.minX + 40, y: main.frame.maxY - 40))
+        }
+        window.showWindow(sender)
     }
 
     @IBAction func showModelStatistics(_ sender: Any?) {
@@ -1563,6 +1571,70 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
 
 /// A small panel that shows the measures of the last accepted model.
 @MainActor
+/// The worker's output for a document's latest evaluation: selectable monospaced text that can be
+/// copied whole, and a note when the worker wrote more than the app keeps.
+private final class WorkerLogWindowController: NSWindowController {
+    private let text = NSTextView(usingTextLayoutManager: false)
+    private let note = NSTextField(labelWithString: "")
+    private var log = ""
+
+    init() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = "Worker Log"
+        window.minSize = NSSize(width: 420, height: 240)
+        window.isReleasedWhenClosed = false
+        text.isEditable = false
+        text.isSelectable = true
+        text.isRichText = false
+        text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        text.textContainerInset = NSSize(width: 10, height: 8)
+        text.setAccessibilityIdentifier("workerLogText")
+        text.setAccessibilityLabel("Worker log")
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = text
+        note.textColor = .secondaryLabelColor
+        note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        note.lineBreakMode = .byTruncatingTail
+        note.setAccessibilityIdentifier("workerLogNote")
+        let copy = NSButton(title: "Copy Log", target: nil, action: #selector(copyLog(_:)))
+        copy.setAccessibilityIdentifier("copyWorkerLog")
+        let bar = NSStackView(views: [note, copy])
+        bar.orientation = .horizontal
+        bar.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 8, right: 12)
+        note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let content = NSStackView(views: [scroll, bar])
+        content.orientation = .vertical
+        content.spacing = 0
+        content.alignment = .leading
+        scroll.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        bar.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        window.contentView = content
+        super.init(window: window)
+        copy.target = self
+        window.center()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    func show(log: String, truncated: Bool) {
+        guard log != self.log || text.string.isEmpty else { return }
+        self.log = log
+        text.string = log.isEmpty ? "The worker wrote nothing for the latest evaluation." : log
+        let size = log.utf8.count.formatted(.byteCount(style: .file))
+        note.stringValue = truncated ? "The worker wrote more; this shows the first \(size)." : log.isEmpty ? "" : size
+    }
+
+    @objc private func copyLog(_ sender: Any?) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(log, forType: .string)
+    }
+}
+
 private final class ModelStatisticsWindowController: NSWindowController {
     private let text = NSTextView(usingTextLayoutManager: false)
 

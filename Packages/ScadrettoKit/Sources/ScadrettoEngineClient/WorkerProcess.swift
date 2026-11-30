@@ -38,6 +38,7 @@ public struct EngineWorkerLimits: Sendable {
 struct WorkerReport: Sendable {
     let exitCode: Int32
     let log: String
+    let logTruncated: Bool
     let peakBytes: UInt64
     let elapsed: Duration
 }
@@ -56,16 +57,22 @@ enum WorkerStop: Sendable {
     }
 }
 
-private enum WorkerLog {
-    static func read(_ handle: FileHandle) async -> String {
+enum WorkerLog {
+    /// The most of a worker's output kept for one evaluation; the rest is read and dropped.
+    static let capacity = 64 * 1024
+
+    /// The output kept, and whether the worker wrote more than that.
+    static func read(_ handle: FileHandle) async -> (text: String, truncated: Bool) {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                let capacity = 64 * 1024
                 var bytes = Data()
+                var truncated = false
                 while let chunk = try? handle.read(upToCount: 16 * 1024), !chunk.isEmpty {
-                    bytes.append(contentsOf: chunk.prefix(capacity - bytes.count))
+                    let room = capacity - bytes.count
+                    if chunk.count > room { truncated = true }
+                    bytes.append(contentsOf: chunk.prefix(room))
                 }
-                continuation.resume(returning: String(decoding: bytes, as: UTF8.self))
+                continuation.resume(returning: (String(decoding: bytes, as: UTF8.self), truncated))
             }
         }
     }
@@ -138,8 +145,9 @@ actor WorkerProcess {
         let exit = await withCheckedContinuation { waiter = $0 }
         let log = await logReader.value
         if let stopReason { throw stopReason.failure(peak: peakBytes) }
-        if exit.signaled { throw EngineFailure.crashed(signal: exit.status, log: log) }
-        return WorkerReport(exitCode: exit.status, log: log, peakBytes: peakBytes, elapsed: begin.duration(to: .now))
+        if exit.signaled { throw EngineFailure.crashed(signal: exit.status, log: log.text) }
+        return WorkerReport(exitCode: exit.status, log: log.text, logTruncated: log.truncated, peakBytes: peakBytes,
+                            elapsed: begin.duration(to: .now))
     }
 
     func requestStop(_ reason: WorkerStop) {
