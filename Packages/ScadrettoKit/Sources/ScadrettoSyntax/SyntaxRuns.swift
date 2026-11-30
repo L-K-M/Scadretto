@@ -37,6 +37,9 @@ extension SyntaxSnapshot {
     /// The runs that draw differently from plain text, sorted by location, and the number of
     /// syntax errors. Converting every token's bytes to text offsets is the costly part of
     /// painting a large file, so callers do it away from the main thread.
+    ///
+    /// The runs never overlap, which `SyntaxRun.runs(_:clippedTo:)` relies on: the parser stops
+    /// descending at every node it records, so no recorded range contains another.
     public func paintRuns(in buffer: SourceBuffer) -> (runs: [SyntaxRun], errors: Int) {
         var runs: [SyntaxRun] = []
         runs.reserveCapacity(ranges.count / 2)
@@ -48,6 +51,8 @@ extension SyntaxSnapshot {
             runs.append(SyntaxRun(range: range, kind: entry.kind))
         }
         runs.sort { $0.range.location < $1.range.location }
+        assert(zip(runs, runs.dropFirst()).allSatisfy { NSMaxRange($0.range) <= $1.range.location },
+               "Syntax runs overlap, so a span lookup could miss one")
         return (runs, errors)
     }
 }

@@ -667,6 +667,8 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         parseTask = Task { [weak self] in
             do {
                 let syntax = try await parser.parse(snapshot)
+                // A newer edit makes this revision's conversion wasted work, so skip it.
+                guard !Task.isCancelled, self?.snapshot?.revision == syntax.revision else { return }
                 let buffer = snapshot.buffer
                 let paint = await Task.detached(priority: .userInitiated) { syntax.paintRuns(in: buffer) }.value
                 guard let self, !Task.isCancelled, self.snapshot?.revision == syntax.revision else { return }

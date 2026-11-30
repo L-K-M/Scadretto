@@ -26,3 +26,19 @@ import ScadrettoSyntax
     #expect(SyntaxRun.runs(runs, clippedTo: NSRange(location: 30, length: 5)).isEmpty)
     #expect(SyntaxRun.runs([], clippedTo: NSRange(location: 0, length: 5)).isEmpty)
 }
+
+/// Recovered errors, comments, strings and nested calls still give disjoint runs, which the
+/// span lookup depends on.
+@Test @MainActor func paintRunsNeverOverlap() async throws {
+    let text = """
+        module broken( /* open */
+        x = "unterminated;
+        for (i = [0 : 3]) translate([i, 0, 0]) { cube(1); // trailing
+        sphere(r = );
+        """
+    let document = SourceDocument(buffer: try SourceBuffer(bytes: Data(text.utf8)))
+    let syntax = try await SyntaxParser().parse(document.snapshot)
+    let (runs, errors) = syntax.paintRuns(in: document.snapshot.buffer)
+    #expect(errors > 0)
+    #expect(zip(runs, runs.dropFirst()).allSatisfy { NSMaxRange($0.range) <= $1.range.location })
+}
