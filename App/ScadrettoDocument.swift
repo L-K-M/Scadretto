@@ -1001,6 +1001,14 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if let button = item as? NSButton {
+            switch button.action {
+            case #selector(toggleOrthographic(_:)): button.state = keyEditor?.previewWorkspace.viewport?.orthographic == true ? .on : .off
+            case #selector(toggleEdges(_:)): button.state = keyEditor?.previewWorkspace.viewport?.showsEdges == true ? .on : .off
+            case #selector(toggleAxes(_:)): button.state = keyEditor?.previewWorkspace.viewport?.showsAxes == true ? .on : .off
+            default: break
+            }
+        }
         if let menu = item as? NSMenuItem, let viewport = keyEditor?.previewWorkspace.viewport {
             switch menu.action {
             case #selector(toggleOrthographic(_:)): menu.state = viewport.orthographic ? .on : .off

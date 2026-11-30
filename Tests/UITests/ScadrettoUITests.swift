@@ -65,6 +65,32 @@ final class ScadrettoUITests: XCTestCase {
     }
 
     @MainActor
+    func testViewportToolbarControlsStayInSyncWithMenus() throws {
+        let app = launch()
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Toolbar.scad")
+        try Data("cube(2);\n".utf8).write(to: url)
+        _ = open(url, in: app)
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 15)
+
+        let edges = app.checkBoxes["toolbarEdges"].firstMatch
+        XCTAssertTrue(edges.waitForExistence(timeout: 5))
+        XCTAssertEqual(edges.value as? Int, 0)
+        edges.click()
+        XCTAssertEqual(edges.value as? Int, 1)
+        let viewMenu = app.menuBarItems["View"]
+        viewMenu.click()
+        let item = app.menuItems["Show Edges"].firstMatch
+        item.click()
+        XCTAssertEqual(edges.value as? Int, 0, "A menu toggle must update the toolbar button")
+        viewMenu.click()
+        app.menuItems["Show Edges"].firstMatch.click()
+        XCTAssertEqual(edges.value as? Int, 1)
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    @MainActor
     func testBothWorkspaceDividersResize() throws {
         let app = launch()
         defer { app.terminate() }

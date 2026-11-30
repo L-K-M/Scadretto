@@ -11,7 +11,7 @@ struct ConstellationMarker {
     let kind: ConstellationOverlay.Kind
 }
 
-final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSplitViewDelegate {
+final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSplitViewDelegate, NSToolbarDelegate {
     private static let minimumPaneWidths: [CGFloat] = [310, 240, 200]
 
     private weak var sourceDocument: ScadrettoDocument?
@@ -65,6 +65,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
             defer: false
         )
         super.init(window: window)
+        window.toolbar = makeToolbar()
         window.minSize = NSSize(width: 780, height: 390)
         window.center()
         configureEditor()
@@ -119,6 +120,104 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     required init?(coder: NSCoder) {
         return nil
+    }
+
+    private enum ToolbarID {
+        static let frameModel = NSToolbarItem.Identifier("Scadretto.FrameModel")
+        static let standardViews = NSToolbarItem.Identifier("Scadretto.StandardViews")
+        static let orthographic = NSToolbarItem.Identifier("Scadretto.Orthographic")
+        static let edges = NSToolbarItem.Identifier("Scadretto.Edges")
+        static let axes = NSToolbarItem.Identifier("Scadretto.Axes")
+        static let constellation = NSToolbarItem.Identifier("Scadretto.Constellation")
+        static let comparison = NSToolbarItem.Identifier("Scadretto.Comparison")
+        static let all = [frameModel, standardViews, orthographic, edges, axes, constellation, comparison]
+    }
+
+    private func makeToolbar() -> NSToolbar {
+        let toolbar = NSToolbar(identifier: "ScadrettoWindowToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.sizeMode = .small
+        return toolbar
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        guard ToolbarID.all.contains(identifier) else { return nil }
+        if identifier == ToolbarID.standardViews {
+            let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 120, height: 28), pullsDown: false)
+            popup.addItem(withTitle: "Standard Views")
+            for (index, direction) in ViewportStandardView.allCases.enumerated() {
+                popup.addItem(withTitle: direction.rawValue.capitalized)
+                popup.lastItem?.tag = index
+            }
+            popup.target = self
+            popup.action = #selector(standardViewSelected(_:))
+            popup.setAccessibilityIdentifier("toolbarStandardViews")
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = "Standard Views"
+            item.view = popup
+            return item
+        }
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        let symbol: String
+        let label: String
+        let action: Selector
+        switch identifier {
+        case ToolbarID.frameModel:
+            symbol = "arrow.up.left.and.arrow.down.right"
+            label = "Frame Model"
+            action = #selector(ScadrettoDocument.frameModel(_:))
+        case ToolbarID.orthographic:
+            symbol = "rectangle"
+            label = "Orthographic"
+            action = #selector(ScadrettoDocument.toggleOrthographic(_:))
+        case ToolbarID.edges:
+            symbol = "square.grid.3x3"
+            label = "Edges"
+            action = #selector(ScadrettoDocument.toggleEdges(_:))
+        case ToolbarID.axes:
+            symbol = "move.3d"
+            label = "Axes"
+            action = #selector(ScadrettoDocument.toggleAxes(_:))
+        case ToolbarID.constellation:
+            symbol = "circle.connected"
+            label = "Constellation"
+            action = #selector(ScadrettoDocument.toggleConstellation(_:))
+        case ToolbarID.comparison:
+            symbol = "rectangle.split.2x1"
+            label = "Compare"
+            action = #selector(ScadrettoDocument.toggleComparison(_:))
+        default:
+            return nil
+        }
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        item.image = image
+        item.label = label
+        item.title = label
+        item.target = sourceDocument
+        item.action = action
+        item.isEnabled = true
+        if [ToolbarID.orthographic, ToolbarID.edges, ToolbarID.axes].contains(identifier) {
+            let button = NSButton(image: image ?? NSImage(), target: sourceDocument, action: action)
+            button.setButtonType(.toggle)
+            button.isBordered = false
+            button.imageScaling = .scaleProportionallyUpOrDown
+            button.setAccessibilityIdentifier("toolbar\(label)")
+            button.setAccessibilityLabel(label)
+            item.view = button
+        }
+        return item
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { ToolbarID.all }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { ToolbarID.all }
+
+    @objc private func standardViewSelected(_ sender: NSPopUpButton) {
+        guard let item = sender.selectedItem else { return }
+        sourceDocument?.standardView(item)
+        sender.selectItem(at: 0)
     }
 
     override func windowTitle(forDocumentDisplayName displayName: String) -> String {
