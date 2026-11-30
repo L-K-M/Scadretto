@@ -1628,7 +1628,7 @@ private final class WorkerLogWindowController: NSWindowController {
             text.string = log.isEmpty ? "The worker wrote nothing for the latest evaluation." : log
         }
         // The same kept text can come from a run that wrote more, so the note always updates.
-        let size = log.utf8.count.formatted(.byteCount(style: .file))
+        let size = Int64(log.utf8.count).formatted(.byteCount(style: .file))
         note.stringValue = truncated ? "The worker wrote more; this shows the first \(size)." : log.isEmpty ? "" : size
     }
 
