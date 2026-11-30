@@ -121,6 +121,14 @@ public final class ViewportView: MTKView {
     /// `setSceneStale(false)`.
     public private(set) var isSceneStale = false
 
+    /// A stale scene keeps its handles and picking off at once but dims only after this long,
+    /// so the quick re-evaluation that follows each keystroke on a small model replaces it
+    /// without the view flashing dark.
+    public static let staleDimDelay: Duration = .milliseconds(300)
+    /// Whether the stale scene has waited long enough to be drawn dimmed.
+    private var drawsStaleDim = false
+    private var staleDimTask: Task<Void, Never>?
+
     private let renderer: ViewportRenderer
     private var upload = ViewportMeshUpload(mesh: ViewportMesh(positions: [], indices: []))
     private var hasAutoFramed = false
@@ -293,6 +301,7 @@ public final class ViewportView: MTKView {
         renderer.uploadGhost(nil)
         if !hasAutoFramed { frameAll() }
         isSceneStale = false
+        updateStaleDim()
         needsDisplay = true
         onComparisonChange?()
         onOverlayGeometryChange?()
@@ -327,6 +336,7 @@ public final class ViewportView: MTKView {
         guard stale != isSceneStale else { return }
         if stale { dismissComparison() }
         isSceneStale = stale
+        updateStaleDim()
         if stale {
             comparison = nil
             comparisonBounds = nil
@@ -336,6 +346,20 @@ public final class ViewportView: MTKView {
         needsDisplay = true
         onComparisonChange?()
         onOverlayGeometryChange?()
+    }
+
+    /// Starts the dim delay when the scene goes stale, and drops the dim when it is current.
+    private func updateStaleDim() {
+        staleDimTask?.cancel()
+        staleDimTask = nil
+        drawsStaleDim = false
+        guard isSceneStale else { return }
+        staleDimTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.staleDimDelay)
+            guard let self, !Task.isCancelled, isSceneStale else { return }
+            drawsStaleDim = true
+            needsDisplay = true
+        }
     }
 
     private func invalidatePresentation() {
@@ -922,7 +946,8 @@ extension ViewportView: MTKViewDelegate {
             transform: transform,
             showsEdges: showsEdges,
             showsAxes: showsAxes,
-            stale: isSceneStale,
+            // Handles and picking follow `isSceneStale` at once; only the dimming waits.
+            stale: drawsStaleDim,
             overlay: overlay,
             cut: cut
         )
