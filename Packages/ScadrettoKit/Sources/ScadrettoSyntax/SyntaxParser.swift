@@ -75,7 +75,9 @@ public actor SyntaxParser {
     private var lastBytes: Data?
     /// Kept so the next parse can reuse unchanged subtrees. The source bytes
     /// stay alive in `lastBytes`, which tree-sitter requires of the caller.
-    private var lastTree: OpaquePointer?
+    /// An owning handle: replacing or clearing it deletes the native tree, so
+    /// a parse that fails or cannot reuse it cannot leak or leave it edited.
+    private var lastTree: TreeHandle?
     /// BOM length of the cached tree's parsed content. A changed BOM shifts the
     /// content handed to tree-sitter, so reuse is limited to equal starts.
     private var lastParsedStart = 0
@@ -95,7 +97,7 @@ public actor SyntaxParser {
             let length = raw.count - start
             guard length <= UInt32.max else { throw SyntaxError.sourceTooLarge }
             let previous: OpaquePointer?
-            if let cached = lastTree, let oldBytes = lastBytes, lastParsedStart == start {
+            if let cached = lastTree?.pointer, let oldBytes = lastBytes, lastParsedStart == start {
                 previous = cached
                 // The cached tree still describes the old content, so it must be
                 // edited to the new bytes before tree-sitter can reuse it.
@@ -103,6 +105,10 @@ public actor SyntaxParser {
                                           newContent: raw.subdata(in: start..<raw.count))
                 withUnsafeMutablePointer(to: &edit) { ts_tree_edit(cached, $0) }
             } else {
+                // The cached tree cannot be reused (for example the BOM length
+                // changed). Release it here instead of leaking it when the new
+                // tree replaces the reference below.
+                lastTree = nil
                 previous = nil
             }
             let tree = raw.withUnsafeBytes { bytes in
@@ -111,7 +117,12 @@ public actor SyntaxParser {
                 }
                 return "".withCString { ts_parser_parse_string(parser.pointer, previous, $0, 0) }
             }
-            guard let tree else { throw SyntaxError.parseFailed }
+            guard let tree else {
+                // The cached tree has just been edited and did not yield a
+                // result; drop it so a later parse cannot build on it.
+                lastTree = nil
+                throw SyntaxError.parseFailed
+            }
             let records: (ranges: [SyntaxRange], calls: [SyntaxCall], expressions: [Range<Int>],
                            moduleNames: [Range<Int>])
             do {
@@ -123,10 +134,9 @@ public actor SyntaxParser {
                 lastBytes = nil
                 throw error
             }
-            // Collect copied every range into fresh arrays, so the retiring tree
-            // can be released immediately instead of lingering until replacement.
-            if let previous { ts_tree_delete(previous) }
-            lastTree = tree
+            // Collect copied every range into fresh arrays, so replacing the
+            // cache releases the retiring tree immediately.
+            lastTree = TreeHandle(tree)
             lastBytes = raw
             lastParsedStart = start
             lastRanges = records.ranges
@@ -171,6 +181,18 @@ public actor SyntaxParser {
             if bytes[index] == 0x0A { row += 1; column = 0 } else { column += 1 }
         }
         return TSPoint(row: UInt32(row), column: UInt32(column))
+    }
+
+    private final class TreeHandle {
+        let pointer: OpaquePointer
+
+        init(_ pointer: OpaquePointer) {
+            self.pointer = pointer
+        }
+
+        deinit {
+            ts_tree_delete(pointer)
+        }
     }
 
     private static func collect(_ root: TSNode, bomLength: Int) throws
