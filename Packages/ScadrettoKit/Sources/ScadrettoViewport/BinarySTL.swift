@@ -54,11 +54,9 @@ public enum BinarySTL {
                   cIndex < mesh.positions.count else {
                 throw EncodingError.invalidVertexIndex
             }
-            let a = mesh.positions[aIndex]
-            let b = mesh.positions[bIndex]
-            let c = mesh.positions[cIndex]
-            guard Self.isFinite(a), Self.isFinite(b), Self.isFinite(c), Self.isRepresentable(a),
-                  Self.isRepresentable(b), Self.isRepresentable(c) else {
+            guard let a = Self.quantized(mesh.positions[aIndex]),
+                  let b = Self.quantized(mesh.positions[bIndex]),
+                  let c = Self.quantized(mesh.positions[cIndex]) else {
                 throw EncodingError.nonFinitePosition
             }
             let cross = simd_cross(b - a, c - a)
@@ -73,12 +71,12 @@ public enum BinarySTL {
         return output
     }
 
-    private static func isFinite(_ point: SIMD3<Double>) -> Bool {
-        point.x.isFinite && point.y.isFinite && point.z.isFinite
-    }
-
-    private static func isRepresentable(_ point: SIMD3<Double>) -> Bool {
-        Float(point.x).isFinite && Float(point.y).isFinite && Float(point.z).isFinite
+    private static func quantized(_ point: SIMD3<Double>) -> SIMD3<Double>? {
+        let x = Float(point.x)
+        let y = Float(point.y)
+        let z = Float(point.z)
+        guard x.isFinite, y.isFinite, z.isFinite else { return nil }
+        return SIMD3(Double(x), Double(y), Double(z))
     }
 
     private static func append(_ value: SIMD3<Double>, to data: inout Data) {

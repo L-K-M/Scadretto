@@ -24,11 +24,12 @@ import simd
 
 @Test func binarySTLUsesWorldCoordinatesAndStoredWinding() throws {
     let mesh = ViewportMesh(positions: [
-        SIMD3(100_000_000, -20, 3), SIMD3(100_000_001, -20, 3), SIMD3(100_000_000, -19, 3),
+        SIMD3(1_000_000, -20, 3), SIMD3(1_000_001, -20, 3), SIMD3(1_000_000, -19, 3),
     ], indices: [0, 1, 2])
     let facet = facet(try BinarySTL.data(for: mesh), at: 0)
     #expect(facet.normal == SIMD3(0, 0, 1))
-    #expect(facet.a.x == 100_000_000)
+    #expect(facet.a.x == 1_000_000)
+    #expect(facet.b.x == 1_000_001)
     #expect(facet.b.y == -20)
     #expect(facet.c.z == 3)
 }
@@ -54,6 +55,11 @@ import simd
     #expect(throws: BinarySTL.EncodingError.degenerateTriangle) {
         try BinarySTL.data(for: ViewportMesh(positions: [.zero, SIMD3(1, 0, 0), SIMD3(2, 0, 0)],
                                             indices: [0, 1, 2]))
+    }
+    #expect(throws: BinarySTL.EncodingError.degenerateTriangle) {
+        try BinarySTL.data(for: ViewportMesh(positions: [
+            SIMD3(100_000_000, 0, 0), SIMD3(100_000_001, 0, 0), SIMD3(100_000_000, 1, 0),
+        ], indices: [0, 1, 2]))
     }
 }
 
