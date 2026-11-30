@@ -1402,7 +1402,10 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     }
 
     @IBAction func goToLine(_ sender: Any?) {
-        guard let window = keyEditor?.window else { return }
+        // Capture the originating window: another window can become key while
+        // the sheet is open, and the line belongs to the one that asked.
+        let controller = keyEditor
+        guard let window = controller?.window else { return }
         let alert = NSAlert()
         alert.messageText = "Go to Line"
         alert.informativeText = "Enter a line number between 1 and \(source.snapshot.buffer.lineCount)."
@@ -1411,11 +1414,11 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         alert.accessoryView = field
         alert.addButton(withTitle: "Go")
         alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn, let self else { return }
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
             let line = field.integerValue
             guard line > 0 else { return }
-            self.keyEditor?.goToLine(line)
+            controller?.goToLine(line)
         }
         field.selectText(nil)
     }

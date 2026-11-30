@@ -258,15 +258,18 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         ruler?.needsDisplay = true
     }
 
-    /// Selects and scrolls to a 1-based display line. Out-of-range lines beep.
+    /// Moves the caret to the start of a 1-based display line and scrolls it
+    /// into view. The line itself is not selected, so typing inserts instead of
+    /// replacing it. Out-of-range lines beep.
     func goToLine(_ line: Int) {
         guard let snapshot else { return }
         guard let range = snapshot.buffer.lineRange(atLine: line) else {
             NSSound.beep()
             return
         }
-        editor.setSelectedRange(range)
-        editor.scrollRangeToVisible(range)
+        let caret = NSRange(location: range.location, length: 0)
+        editor.setSelectedRange(caret)
+        editor.scrollRangeToVisible(caret)
         window?.makeFirstResponder(editor)
     }
 
