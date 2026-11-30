@@ -173,9 +173,9 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             }
             refreshInspector()
             if case .outcome(let outcome, _) = phase { noteDependencies(of: outcome.result) }
-            if let statisticsWindow, case .outcome(let outcome, _) = phase {
+            if let statisticsWindow, case .outcome(let outcome, let geometry) = phase {
                 let scene = outcome.result.scene
-                statisticsWindow.update(stats: scene?.mesh?.statistics,
+                statisticsWindow.update(stats: geometry?.statistics,
                                         instances: scene?.instances.count ?? 0,
                                         operands: scene?.operands.count ?? 0)
             }
@@ -1485,7 +1485,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         statisticsWindow = window
         if let outcome = preview?.outcome {
             let scene = outcome.result.scene
-            window.update(stats: scene?.mesh?.statistics,
+            window.update(stats: preview?.statistics,
                           instances: scene?.instances.count ?? 0,
                           operands: scene?.operands.count ?? 0)
         }

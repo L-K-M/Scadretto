@@ -10,6 +10,9 @@ struct PreviewGeometry: Sendable {
     let picker: ViewportPicker?
     let occurrences: [UInt32: ViewportOperand]
     let bounds: [UInt32: SceneSnapshot.BoundingBox]
+    /// Derived measures of the final mesh, computed in `init` so the scan
+    /// stays off the main actor.
+    let statistics: ModelStatistics?
     private let meshes: [UInt32: ViewportMesh]
     private let scene: SceneSnapshot
     private let subtracted: Set<UInt32>
@@ -40,6 +43,7 @@ struct PreviewGeometry: Sendable {
         extents = Self.extents(of: scene.instances, occurrences: occurrences, bounds: bounds)
         picker = ViewportPicker(mesh: mesh, owners: final.triangleOwners, operandMeshes: meshes,
                                 occurrences: Array(occurrences.values))
+        statistics = final.statistics
     }
 
     func guide(for instanceID: UInt32) -> ViewportDiameterGuide? {
@@ -253,6 +257,8 @@ final class DocumentPreview {
     private(set) var request: EngineRequest?
     private(set) var outcome: EvaluationOutcome?
     private(set) var lastGood: EvaluationResult?
+    /// The last accepted mesh's statistics, prepared off the main actor.
+    private(set) var statistics: ModelStatistics?
     private(set) var log = ""
 
     init(engine: EngineClient?, startupError: String?) {
@@ -364,6 +370,7 @@ final class DocumentPreview {
 
                 dependencyRetries = 0
                 outcome = evaluation.outcome
+                statistics = prepared.geometry?.statistics
                 log = evaluation.log
                 switch evaluation.outcome {
                 case .rendered, .empty: lastGood = result
