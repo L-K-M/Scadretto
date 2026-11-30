@@ -98,7 +98,8 @@ final class ScadrettoUITests: XCTestCase {
         try selectThirdBore(in: viewport, app: app)
 
         // Move away from the model's initial framing, then ask for the selection.
-        viewport.pinch(withScale: 2.5, velocity: 1.0)
+        // XCUITest has no pinch or scroll-wheel API on macOS. The orbit below
+        // moves the camera; physical pinch remains a manual trackpad check.
         let start = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4))
         let end = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45))
         start.click(forDuration: 0.1, thenDragTo: end)

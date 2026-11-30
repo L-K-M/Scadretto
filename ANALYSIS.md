@@ -26,6 +26,18 @@ Duplicate findings are merged rather than repeated.
   existing commands and gestures, filters as you type and handles no results.
   A focused UI test covers opening, searching and filtering. PR #148, merged as
   `1621f04`.
+- **Large-source editing.** Source buffers now build line and display indices
+  in one pass, expose line/range lookup without prefix scans, and mirror
+  committed edits incrementally instead of diffing the whole editor string.
+  Package tests cover the new indexing and edit paths. PR #161, merged as
+  `00a905d`.
+- **Viewport orientation gizmo and Frame Selection.** A clickable orientation
+  gizmo follows the camera and standard views, and Frame Selection fits the
+  selected occurrence while preserving projection. PR #150, merged as
+  `807cd6d`.
+- **Model statistics.** Model > Model Statistics reports bounds, triangle
+  count, volume and related accepted-scene measurements. PR #165, merged as
+  `f7f1dd8`.
 
 Implemented by the second audit, open at consolidation (GLM review clean; CI
 checks were still queued on the shared runners):
@@ -56,12 +68,17 @@ GLM reviews passed; the required macOS engine jobs were still queued):
   a phantom group row, and Open Example is available directly from the empty
   model. PR #139.
 - **Source/model navigation.** Reveal in Model resolves the module call under
-  the caret to its executed occurrence, offers the existing chooser for
-  repeated calls, and Frame Selection fits the selected operand. PR #141.
+  the caret to its executed occurrence and offers the existing chooser for
+  repeated calls. Frame Selection is already available from PR #150. PR #141.
 - **Native viewport toolbar.** Frame, standard views, projection, edges, axes,
   constellation and comparison are available in a compact toolbar. Toggle
   state stays synchronized with menu actions and across document windows.
   PR #142.
+- **macOS app and UI-test build repair.** The incremental-editor refactor left
+  its separator-normalization helper without a caller-visible declaration.
+  The macOS UI suite also called the iOS-only `XCUIElement.pinch` API. PR #167
+  restores the helper and uses the existing orbit to move the camera before
+  Frame Selection; physical pinch remains a manual check.
 
 Implemented by later independent reviews:
 
@@ -165,6 +182,8 @@ Implementation verification added during the audits:
   then-current main and rebuilt successfully. Pinned-engine verification was
   rerun locally after consolidation; the plate symmetric difference remained
   `0.000176826853`.
+- The final frame-selection UI test passed after replacing the unsupported
+  pinch call, and the app/UI-test target built successfully on current main.
 - The second audit added package tests for `SourceBuffer.lineCount` /
   `lineRange(atLine:)` (plain, trailing-newline, empty, BOM/CRLF and Unicode
   separators) and for the grid geometry builder (coverage, base plane, decimal
@@ -345,8 +364,9 @@ revision is unchanged; use Tree-sitter's incremental parse with an edited old
 tree. Preserve a full repaint for initial load and wholesale replacement, and
 keep the planner's stale-snapshot rejection. Add a large-source benchmark.
 
-Status: PR #152 implements the incremental parse with an owning cached tree;
-the repaint-only-changed-ranges and TextDelta comparisons remain open.
+Status: PR #152 implements incremental parsing with an owning cached tree,
+and PR #161 replaces whole-string edit mirroring with incremental source
+updates. Repainting only changed syntax ranges remains open.
 
 Acceptance: editing in a 1 MB source keeps main-thread syntax painting within
 the typing budget, and multiline comments/strings retain correct colors after
@@ -649,22 +669,6 @@ Acceptance: every view command is reachable by pointer, keyboard and
 VoiceOver; the toolbar or HUD does not obscure the model at the minimum window
 size.
 
-### D3. P2: no framing or focus for the selected instance
-
-Evidence: View > Frame Model frames the whole scene; there is no per-instance
-frame command, even though `PreviewGeometry.extents` already computes world
-bounds per instance.
-
-Impact: after selecting a small feature in a large model the user must orbit and
-zoom by hand.
-
-Update: implemented as View > Frame Selection (⌥⌘0) and a viewport context
-command in PR #150, using the selected instance's extents and falling back to
-the whole scene. The third audit's Reveal in Model (PR #141) builds on it.
-
-Acceptance: the selected instance fills the view without changing projection;
-an empty selection falls back to the whole scene.
-
 ### D4. P2: the empty state has no guidance
 
 Evidence: a new document opens with an empty editor, an empty model status and
@@ -777,22 +781,6 @@ pacing for decoration.
 
 Acceptance: mounting-plate depth is easier to read in blind comparison, and
 stress-orbit p95 remains at or below 33 ms on the reference machine.
-
-### E3. P2: no orientation gizmo (the ground grid is now implemented)
-
-Evidence: axes are three lines at the world origin, controlled by Show Axes;
-there is no clickable view-direction cube. The ground-grid half of this entry
-landed as PR #160.
-
-Impact: users lose spatial context when orbiting and cannot quickly recover a
-known view.
-
-Update: the clickable orientation gizmo landed in PR #150; the ground grid
-landed as PR #160.
-
-Acceptance: the grid remains stable under pan/zoom, respects model units and
-does not z-fight; the gizmo is keyboard accessible and hides in 2D/empty views
-when not useful.
 
 ### E4. P2: typography and color are inherited rather than art-directed
 
@@ -1124,9 +1112,9 @@ for every finding without duplicating active entries.
 | Original IDs | Disposition |
 |---|---|
 | A1 | Existing A2, last-good preview state. |
-| A2, A3, A5, A6, D3 | PRs #141, #138 and #139, pending merge. |
+| A2, A3, A5, A6, D3 | Reveal in Model is PR #141; inspector and empty states are PRs #138 and #139. Frame Selection is merged in PR #150. |
 | A4 | New I1; reproduce the sheet race before changing conflict state. |
-| B1 | Existing B1, incremental source mirroring and parsing. |
+| B1 | PR #161 completed incremental source mirroring and indexing; PR #152 completed incremental parsing. Changed-range repaint remains in B1. |
 | B2 | Existing B1 and B5, syntax and outline work. |
 | B3, B4, B5 | Existing G1, B6 and B2, measurement before caching or reuse. |
 | C1 | New I2, completion. |
@@ -1509,8 +1497,8 @@ accounts for one without duplicating active entries.
    main-thread syntax painting.
 4. B2/B3/B4/B5/G1: profile large meshes, ghosts, overlays and outlines, then
    optimize the measured bottlenecks before adding caches.
-5. E1/E2/E3/I7: improve appearance, depth cues, spatial orientation and
-   dependency navigation while protecting frame pacing.
+5. E1/E2/I7: improve appearance, depth cues and dependency navigation while
+   protecting frame pacing.
 6. J1/J3/J4/J5/J6: close the fourth audit's correctness and inspector-state
    findings, which are small and self-contained.
 7. C4/C5/C6, I5/I8/I9 and the remaining P3 ideas: pursue as separately designed
