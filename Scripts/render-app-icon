@@ -1,11 +1,22 @@
-#!/bin/sh
+#!/bin/bash
 # Render the editable master into every macOS app-icon slot.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-set_dir="$root/App/Assets.xcassets/AppIcon.appiconset"
+source_dir="$root/App/Assets.xcassets/AppIcon.appiconset"
 master="$root/Design/AppIcon.svg"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+check=false
+case "${1:-}" in
+  '') ;;
+  --check) check=true ;;
+  *) echo 'Usage: Scripts/render-app-icon [--check]' >&2; exit 2 ;;
+esac
+set_dir="$source_dir"
+if $check; then
+  set_dir="$tmp/icons"
+  mkdir -p "$set_dir"
+fi
 
 swift - "$master" "$tmp/icon-1024.png" <<'SWIFT'
 import AppKit
@@ -37,3 +48,12 @@ render 256 icon_256x256.png
 render 512 icon_256x256@2x.png
 render 512 icon_512x512.png
 render 1024 icon_512x512@2x.png
+
+if $check; then
+  for rendered in "$set_dir"/*.png; do
+    cmp -s "$rendered" "$source_dir/$(basename "$rendered")" || {
+      echo "App icon is stale: $(basename "$rendered"); run Scripts/render-app-icon" >&2
+      exit 1
+    }
+  done
+fi

@@ -12,3 +12,6 @@ Scripts/render-app-icon
 The script uses AppKit to render the SVG and `sips` to produce the ten macOS
 slots in `App/Assets.xcassets`. Keep the generated PNGs in the repository so a
 normal Xcode build does not need to render the master.
+
+CI runs `Scripts/render-app-icon --check`, which renders into a temporary
+directory and fails if any checked-in PNG differs from the master.
