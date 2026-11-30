@@ -28,6 +28,25 @@ final class ScadrettoUITests: XCTestCase {
     }
 
     @MainActor
+    func testEmptyDocumentOffersTheExampleWithoutPhantomInstances() throws {
+        let app = launch()
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        waitForText("No solid geometry", in: app.staticTexts["viewportStateTitle"].firstMatch, timeout: 15)
+        XCTAssertTrue(app.staticTexts["emptyInstances"].firstMatch.exists)
+        XCTAssertFalse(app.outlines["sceneOutline"].staticTexts["group"].firstMatch.exists)
+
+        let openExample = app.buttons["viewportStateAction"].firstMatch
+        XCTAssertTrue(openExample.waitForExistence(timeout: 5))
+        openExample.click()
+        let editor = sourceEditor(for: directory.appending(path: "Mounting Plate.scad"), in: app)
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        waitForText("Preview ready · 1052 triangles", in: app.staticTexts["renderStatus"].firstMatch, timeout: 30)
+        XCTAssertFalse(app.staticTexts["viewportStateTitle"].firstMatch.isHittable)
+    }
+
+    @MainActor
     func testBothWorkspaceDividersResize() throws {
         let app = launch()
         defer { app.terminate() }
@@ -201,6 +220,7 @@ final class ScadrettoUITests: XCTestCase {
         editor.typeKey("a", modifierFlags: .command)
         editor.typeText("difference(){ cube(2); cube(2); }")
         waitForText("Empty model", in: status, timeout: 15)
+        waitForText("No solid geometry", in: app.staticTexts["viewportStateTitle"].firstMatch, timeout: 5)
     }
 
     @MainActor

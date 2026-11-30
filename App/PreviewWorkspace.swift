@@ -27,6 +27,12 @@ final class PreviewWorkspace {
     private let status = NSTextField(labelWithString: "Evaluating…")
     private let snap = NSTextField(labelWithString: "")
     private let notice = NSTextField(labelWithString: "")
+    private let stateCard = NSView()
+    private let stateTitle = NSTextField(wrappingLabelWithString: "")
+    private let stateMessage = NSTextField(wrappingLabelWithString: "")
+    private let stateAction = NSButton()
+    private enum StateAction: Equatable { case openExample, retry }
+    private var stateActionKind: StateAction?
     private let compare = NSButton(title: "Compare", target: nil, action: #selector(ScadrettoDocument.toggleComparison(_:)))
     private let viewportError: String?
     private var hasGeometry = false
@@ -43,6 +49,8 @@ final class PreviewWorkspace {
     private var evaluatingAnnouncement: Task<Void, Never>?
     var onSelection: ((UInt32?, SIMD3<Double>?) -> Void)?
     var onPresentationChange: (() -> Void)?
+    var onRetry: (() -> Void)?
+    private var phase: DocumentPreview.Phase?
 
     init() {
         let renderingView: NSView
@@ -101,6 +109,7 @@ final class PreviewWorkspace {
         compare.controlSize = .small
         compare.bezelStyle = .inline
         compare.setAccessibilityIdentifier("comparePreview")
+        configureStateCard()
         let indicators = NSStackView(views: [snap, compare])
         indicators.spacing = 6
         indicators.alignment = .firstBaseline
@@ -122,6 +131,14 @@ final class PreviewWorkspace {
             renderingView.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
             renderingView.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
         ])
+        stateCard.translatesAutoresizingMaskIntoConstraints = false
+        panel.addSubview(stateCard)
+        NSLayoutConstraint.activate([
+            stateCard.leadingAnchor.constraint(equalTo: renderingView.leadingAnchor),
+            stateCard.trailingAnchor.constraint(equalTo: renderingView.trailingAnchor),
+            stateCard.topAnchor.constraint(equalTo: renderingView.topAnchor),
+            stateCard.bottomAnchor.constraint(equalTo: renderingView.bottomAnchor),
+        ])
         viewport?.onSelection = { [weak self] frame, point in self?.pick(frame: frame, at: point) }
         viewport?.onPresentationChange = { [weak self] in
             self?.updateFrameStatus()
@@ -132,6 +149,7 @@ final class PreviewWorkspace {
         if TimingLog.isEnabled {
             viewport?.onFramePresented = { [weak self] scene, time in self?.logFrame(scene: scene, at: time) }
         }
+        updateStateCard()
         showSnap()
         updateComparisonButton()
         sidebar.onOccurrence = { [weak self] id in self?.onSelection?(id, nil) }
@@ -159,11 +177,82 @@ final class PreviewWorkspace {
         pendingComparison = PendingComparison(request: request, key: key, revision: revision, change: change)
     }
 
+    private func configureStateCard() {
+        stateCard.setAccessibilityElement(true)
+        stateCard.setAccessibilityRole(.group)
+        stateCard.setAccessibilityIdentifier("viewportState")
+        stateTitle.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        stateTitle.alignment = .center
+        stateTitle.setAccessibilityIdentifier("viewportStateTitle")
+        stateMessage.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        stateMessage.textColor = .secondaryLabelColor
+        stateMessage.alignment = .center
+        stateMessage.setAccessibilityIdentifier("viewportStateMessage")
+        stateAction.bezelStyle = .rounded
+        stateAction.target = self
+        stateAction.action = #selector(performStateAction)
+        stateAction.setAccessibilityIdentifier("viewportStateAction")
+        let stack = NSStackView(views: [stateTitle, stateMessage, stateAction])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stateCard.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: stateCard.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: stateCard.centerYAnchor),
+            stack.widthAnchor.constraint(equalTo: stateCard.widthAnchor, constant: -40),
+            stateMessage.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            stateAction.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
+        ])
+    }
+
+    @objc private func performStateAction() {
+        switch stateActionKind {
+        case .openExample:
+            (NSApp.delegate as? ScadrettoApp)?.openExample(self)
+        case .retry:
+            onRetry?()
+        case nil:
+            break
+        }
+    }
+
+    private func updateStateCard() {
+        let content: (title: String, message: String, action: StateAction?)?
+        if let viewportError {
+            content = ("3D view unavailable", viewportError, nil)
+        } else if hasGeometry {
+            content = nil
+        } else if case .failure(let reason)? = phase {
+            content = ("Preview unavailable", reason, .retry)
+        } else if case .outcome(.empty, _)? = phase {
+            content = ("No solid geometry", "This evaluation completed without a visible 3D solid.", .openExample)
+        } else if case .evaluating? = phase {
+            content = ("Evaluating model", "Your source stays editable while the worker runs.", nil)
+        } else {
+            content = ("Start with a model", "Open the example or write OpenSCAD in the source editor.", .openExample)
+        }
+        guard let content else {
+            stateCard.isHidden = true
+            return
+        }
+        stateTitle.stringValue = content.title
+        stateMessage.stringValue = content.message
+        stateActionKind = content.action
+        stateAction.isHidden = content.action == nil
+        if let action = content.action {
+            stateAction.title = action == .openExample ? "Open Example" : "Retry Preview"
+        }
+        stateCard.isHidden = false
+    }
+
     func discardPendingComparison() {
         pendingComparison = nil
     }
 
     func update(_ phase: DocumentPreview.Phase) {
+        self.phase = phase
         evaluatingAnnouncement?.cancel()
         evaluatingAnnouncement = nil
         switch phase {
@@ -223,6 +312,7 @@ final class PreviewWorkspace {
                 announce(.failed(reason), status.stringValue, priority: .high)
             }
         }
+        updateStateCard()
     }
 
     private func setPending(_ text: String) {
