@@ -27,6 +27,56 @@ final class ScadrettoUITests: XCTestCase {
         XCTAssertTrue(shortcutLabel("No matching shortcuts").waitForExistence(timeout: 5))
     }
 
+    /// Return keeps and deepens the indentation, a typed brace lines up with its block, and
+    /// Comment Selection and Shift Right each change every selected line as one undo step.
+    @MainActor
+    func testEditorIndentsCommentsAndShiftsLines() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Indentation.scad")
+        try Data("module part() {\n".utf8).write(to: url)
+        let editor = open(url, in: app)
+        waitForText("module part() {", in: editor)
+
+        editor.click()
+        editor.typeKey(.upArrow, modifierFlags: .command)
+        editor.typeKey(.rightArrow, modifierFlags: .command)
+        editor.typeKey(.return, modifierFlags: [])
+        editor.typeText("cube(1);")
+        editor.typeKey(.return, modifierFlags: [])
+        editor.typeText("}")
+        let typed = "module part() {\n    cube(1);\n}\n"
+        waitForText(typed, in: editor)
+        XCTAssertEqual(editor.value as? String, typed)
+
+        editor.typeKey("a", modifierFlags: .command)
+        choose("Comment Selection", from: "Edit", in: app)
+        let commented = "// module part() {\n//     cube(1);\n// }\n"
+        waitForText(commented, in: editor)
+        XCTAssertEqual(editor.value as? String, commented)
+        choose("Undo Comment Selection", from: "Edit", in: app)
+        waitForText(typed, in: editor)
+
+        choose("Shift Right", from: "Edit", in: app)
+        let shifted = "    module part() {\n        cube(1);\n    }\n"
+        waitForText(shifted, in: editor)
+        XCTAssertEqual(editor.value as? String, shifted)
+        choose("Undo Shift Right", from: "Edit", in: app)
+        waitForText(typed, in: editor)
+        XCTAssertEqual(editor.value as? String, typed)
+
+        choose("Go to Line…", from: "Edit", in: app)
+        let line = app.sheets.textFields["goToLineField"].firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 5))
+        line.typeKey("a", modifierFlags: .command)
+        line.typeText("2")
+        line.typeKey(.return, modifierFlags: [])
+        editor.typeText("sphere(2);")
+        waitForText("module part() {\nsphere(2);\n}\n", in: editor)
+    }
+
     @MainActor
     func testBothWorkspaceDividersResize() throws {
         let app = launch()

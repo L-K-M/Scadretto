@@ -547,9 +547,12 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         history.removeAllActions()
     }
 
+    /// Applies a text change from a window as one undo step, named `label` or after the kind of
+    /// change. Returns whether the change reached the document.
+    @discardableResult
     func changeText(_ ranges: [NSRange], replacements: [String], coalescing: Bool,
-                    from window: SourceWindowController) {
-        guard ranges.count == replacements.count, let first = ranges.first else { return }
+                    from window: SourceWindowController, label: String? = nil) -> Bool {
+        guard ranges.count == replacements.count, let first = ranges.first else { return false }
         // Text composed in another window is committed first. The ranges here were measured
         // against the text before it, so this keystroke is dropped rather than misplaced.
         let composing = windows.filter { $0 !== window && $0.isComposing }
@@ -557,7 +560,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             for other in composing { other.finishComposition() }
             NSSound.beep()
             window.show(source.snapshot, selecting: nil)
-            return
+            return false
         }
         do {
             let edits = try zip(ranges, replacements).map {
@@ -568,10 +571,12 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             // ranges; the caret belongs after the replacement that starts last.
             let selection = TextReplacement.caret(afterReplacing: ranges, with: replacements)
                 ?? NSRange(location: first.location, length: 0)
-            try commit(edits, label: groupsTyping ? "Typing" : "Edit Source",
+            try commit(edits, label: label ?? (groupsTyping ? "Typing" : "Edit Source"),
                        selection: selection, in: window, coalescingFrom: groupsTyping ? first.location : nil)
+            return true
         } catch {
             presentError(error)
+            return false
         }
     }
 

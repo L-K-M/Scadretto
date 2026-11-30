@@ -132,6 +132,23 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
                                    keyEquivalent: "f")
         replace.keyEquivalentModifierMask = [.command, .option]
         replace.tag = NSTextFinder.Action.showReplaceInterface.rawValue
+        let findActions: [(String, String, NSEvent.ModifierFlags, NSTextFinder.Action)] = [
+            ("Find Next", "g", [.command], .nextMatch),
+            ("Find Previous", "g", [.command, .shift], .previousMatch),
+            ("Use Selection for Find", "e", [.command], .setSearchString),
+        ]
+        for (title, key, modifiers, action) in findActions {
+            let item = edit.addItem(withTitle: title, action: #selector(NSTextView.performTextFinderAction(_:)),
+                                    keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.tag = action.rawValue
+        }
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Shift Right", action: #selector(SourceEditingActions.shiftRight(_:)), keyEquivalent: "]")
+        edit.addItem(withTitle: "Shift Left", action: #selector(SourceEditingActions.shiftLeft(_:)), keyEquivalent: "[")
+        edit.addItem(withTitle: "Comment Selection", action: #selector(SourceEditingActions.commentSelection(_:)),
+                     keyEquivalent: "/")
+        edit.addItem(withTitle: "Go to Line…", action: #selector(SourceWindowController.goToLine(_:)), keyEquivalent: "l")
 
         let view = addMenu("View", to: menu)
         view.addItem(withTitle: "Frame Model", action: #selector(ScadrettoDocument.frameModel(_:)), keyEquivalent: "0")

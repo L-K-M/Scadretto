@@ -4,6 +4,13 @@ import ScadrettoCore
 import ScadrettoSyntax
 import ScadrettoViewport
 
+/// Source editor commands the Edit menu sends to the focused source text view.
+@MainActor @objc protocol SourceEditingActions {
+    func shiftRight(_ sender: Any?)
+    func shiftLeft(_ sender: Any?)
+    func commentSelection(_ sender: Any?)
+}
+
 struct ConstellationMarker {
     let id: UInt32
     let point: SIMD3<Double>?
@@ -25,6 +32,8 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var mirroring = false
     private var ruler: LineRuler?
     private var didResetInitialScroll = false
+    /// The indentation step of the text at one revision, found when a command first needs it.
+    private var indentUnitCache: (revision: UInt64, unit: String)?
     private struct SourceRelationship {
         let scene: UUID
         let token: NSRange
@@ -296,6 +305,66 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     func finishComposition() {
         if editor.hasMarkedText() { editor.unmarkText() }
+    }
+
+    /// The indentation step the document already uses, for Return, Tab and the line commands.
+    fileprivate var indentUnit: String {
+        guard let snapshot else { return EditorCommands.defaultIndentUnit }
+        if let cache = indentUnitCache, cache.revision == snapshot.revision { return cache.unit }
+        let unit = EditorCommands.indentUnit(for: snapshot.buffer.displayText)
+        indentUnitCache = (snapshot.revision, unit)
+        return unit
+    }
+
+    /// Applies an editor command as one transaction and shows its resulting selection. Without
+    /// a change, beeps.
+    fileprivate func perform(_ change: EditorChange?, label: String, coalescing: Bool = false) {
+        guard let change, !change.ranges.isEmpty, let sourceDocument else {
+            NSSound.beep()
+            return
+        }
+        guard sourceDocument.changeText(change.ranges, replacements: change.replacements, coalescing: coalescing,
+                                        from: self, label: label) else { return }
+        // Setting an unchanged selection would still end the typing group.
+        if editor.selectedRange() != change.selection { editor.setSelectedRange(change.selection) }
+        editor.scrollRangeToVisible(change.selection)
+    }
+
+    /// Asks for a line number and selects that line.
+    @objc func goToLine(_ sender: Any?) {
+        guard let window, window.attachedSheet == nil, let snapshot, !isComposing else { return }
+        let buffer = snapshot.buffer
+        let lines = buffer.lineNumber(atUTF16Offset: buffer.utf16Length)
+        let alert = NSAlert()
+        alert.messageText = "Go to Line"
+        alert.informativeText = lines == 1 ? "This document has one line." : "Enter a line number from 1 to \(lines)."
+        let field = NSTextField(string: String(buffer.lineNumber(atUTF16Offset: editor.selectedRange().location)))
+        field.frame = NSRect(x: 0, y: 0, width: 220, height: 24)
+        field.placeholderString = "Line number"
+        field.setAccessibilityIdentifier("goToLineField")
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Go")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self,
+                  let line = Int(field.stringValue.trimmingCharacters(in: .whitespaces)) else { return }
+            selectLine(min(max(line, 1), lines))
+        }
+    }
+
+    private func selectLine(_ line: Int) {
+        let text = editor.string as NSString
+        var location = 0
+        for _ in 1..<line where location < text.length {
+            location = NSMaxRange(text.lineRange(for: NSRange(location: location, length: 0)))
+        }
+        var range = text.lineRange(for: NSRange(location: min(location, text.length), length: 0))
+        if range.length > 0, text.character(at: NSMaxRange(range) - 1) == 0x0A { range.length -= 1 }
+        editor.setSelectedRange(range)
+        editor.scrollRangeToVisible(range)
+        window?.makeFirstResponder(editor)
+        editor.showFindIndicator(for: range)
     }
 
     var isComposing: Bool { editor.hasMarkedText() }
@@ -608,9 +677,58 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 }
 
-private final class SourceTextView: NSTextView {
+private final class SourceTextView: NSTextView, SourceEditingActions {
     private(set) var updatingComposition = false
     var onCompositionEnd: (() -> Void)?
+
+    private var controller: SourceWindowController? { delegate as? SourceWindowController }
+
+    /// Commands that act on the text, rather than on marked text the input system still owns.
+    private var acceptsCommands: Bool { isEditable && !hasMarkedText() && controller != nil }
+
+    override func insertNewline(_ sender: Any?) {
+        guard acceptsCommands, let controller else { return super.insertNewline(sender) }
+        controller.perform(EditorCommands.newline(in: string, selection: selectedRange(), unit: controller.indentUnit),
+                           label: "Typing")
+    }
+
+    override func insertTab(_ sender: Any?) {
+        guard acceptsCommands, let controller else { return super.insertTab(sender) }
+        controller.perform(EditorCommands.tab(in: string, selection: selectedRange(), unit: controller.indentUnit),
+                           label: "Typing", coalescing: true)
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        guard acceptsCommands else { return super.insertBacktab(sender) }
+        shiftLeft(sender)
+    }
+
+    @objc func shiftRight(_ sender: Any?) {
+        guard acceptsCommands, let controller else { return NSSound.beep() }
+        controller.perform(EditorCommands.shiftRight(in: string, selection: selectedRange(), unit: controller.indentUnit),
+                           label: "Shift Right")
+    }
+
+    @objc func shiftLeft(_ sender: Any?) {
+        guard acceptsCommands, let controller else { return NSSound.beep() }
+        controller.perform(EditorCommands.shiftLeft(in: string, selection: selectedRange(), unit: controller.indentUnit),
+                           label: "Shift Left")
+    }
+
+    @objc func commentSelection(_ sender: Any?) {
+        guard acceptsCommands, let controller else { return NSSound.beep() }
+        controller.perform(EditorCommands.toggleComment(in: string, selection: selectedRange()),
+                           label: "Comment Selection")
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(shiftRight(_:)), #selector(shiftLeft(_:)), #selector(commentSelection(_:)):
+            acceptsCommands
+        default:
+            super.validateUserInterfaceItem(item)
+        }
+    }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         updatingComposition = true
@@ -619,6 +737,14 @@ private final class SourceTextView: NSTextView {
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
+        // A typed closing brace that starts its line moves out to the block's indentation.
+        if acceptsCommands, replacementRange.location == NSNotFound, (string as? String) == "}",
+           let controller,
+           let change = EditorCommands.closingBrace(in: self.string, selection: selectedRange(),
+                                                    unit: controller.indentUnit) {
+            controller.perform(change, label: "Typing", coalescing: true)
+            return
+        }
         let wasComposing = hasMarkedText()
         if wasComposing { updatingComposition = true }
         super.insertText(string, replacementRange: replacementRange)
