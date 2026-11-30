@@ -295,9 +295,15 @@ public final class ViewportView: MTKView {
     /// Frames the whole scene in the current view, keeping the camera's
     /// orientation and projection mode.
     public func frameAll() {
-        guard bounds.width > 0, bounds.height > 0,
-              let meshBounds = upload.bounds, meshBounds.radius > 0 else { return }
-        camera.frameAll(meshBounds, aspect: boundsAspect)
+        guard let meshBounds = upload.bounds, meshBounds.radius > 0 else { return }
+        frame(meshBounds)
+    }
+
+    /// Frames the given world-space bounds, keeping the camera's orientation
+    /// and projection mode. Frame Model and Frame Selection share this path.
+    public func frame(_ target: ViewportBounds) {
+        guard bounds.width > 0, bounds.height > 0, target.radius > 0 else { return }
+        camera.frameAll(target, aspect: boundsAspect)
         hasAutoFramed = true
     }
 

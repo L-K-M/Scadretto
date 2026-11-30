@@ -1001,6 +1001,9 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             default: break
             }
         }
+        if item.action == #selector(frameSelection(_:)) {
+            return keyEditor?.previewWorkspace.canFrameSelection == true
+        }
         if item.action == #selector(revealSelectedInstance(_:)) {
             return keyEditor?.previewWorkspace.sidebar.canRevealOccurrence == true
         }
@@ -1333,6 +1336,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     }
 
     @IBAction func frameModel(_ sender: Any?) { keyEditor?.previewWorkspace.viewport?.frameAll() }
+
+    @IBAction func frameSelection(_ sender: Any?) { keyEditor?.previewWorkspace.frameSelection() }
 
     @IBAction func standardView(_ sender: NSMenuItem) {
         let views = ViewportStandardView.allCases
