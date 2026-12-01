@@ -13,6 +13,27 @@ struct ConstellationMarker {
 
 final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSplitViewDelegate, NSToolbarDelegate {
     private static let minimumPaneWidths: [CGFloat] = [310, 240, 200]
+    static let wrapsLinesKey = "editorWrapsLines"
+    static let fontSizeKey = "editorFontSize"
+    static let defaultFontSize: CGFloat = 14
+    static let fontSizeRange: ClosedRange<CGFloat> = 8...32
+
+    /// Whether the editor wraps long lines at the pane width instead of
+    /// scrolling horizontally. Shared by every window of the document.
+    var wrapsLines = false {
+        didSet { if wrapsLines != oldValue { applyWrapping() } }
+    }
+
+    /// The editor's monospaced point size, shared by every window.
+    var fontSize = SourceWindowController.defaultFontSize {
+        didSet { if fontSize != oldValue { applyFont() } }
+    }
+
+    private static var storedFontSize: CGFloat {
+        let stored = UserDefaults.standard.object(forKey: fontSizeKey) as? NSNumber
+        let value = stored.map { CGFloat($0.doubleValue) } ?? defaultFontSize
+        return min(max(value, fontSizeRange.lowerBound), fontSizeRange.upperBound)
+    }
 
     private weak var sourceDocument: ScadrettoDocument?
     private let editor = SourceTextView(usingTextLayoutManager: false)
@@ -69,6 +90,10 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         window.minSize = NSSize(width: 780, height: 390)
         window.center()
         configureEditor()
+        wrapsLines = UserDefaults.standard.bool(forKey: Self.wrapsLinesKey)
+        fontSize = Self.storedFontSize
+        applyWrapping()
+        applyFont()
 
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
@@ -311,6 +336,42 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
             self?.commitComposedText()
             self?.onCompositionFinished?()
         }
+    }
+
+    private func applyWrapping() {
+        editor.textContainer?.widthTracksTextView = wrapsLines
+        editor.isHorizontallyResizable = !wrapsLines
+        scroll.hasHorizontalScroller = !wrapsLines
+        editor.textContainer?.containerSize = wrapsLines
+            ? NSSize(width: max(scroll.contentView.bounds.width, 1), height: .greatestFiniteMagnitude)
+            : editor.maxSize
+        if let container = editor.textContainer {
+            editor.layoutManager?.ensureLayout(for: container)
+        }
+        editor.needsDisplay = true
+        ruler?.needsDisplay = true
+    }
+
+    private func applyFont() {
+        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        editor.font = font
+        editor.typingAttributes = [.font: font, .foregroundColor: NSColor.textColor]
+        ruler?.needsDisplay = true
+    }
+
+    /// Moves the caret to the start of a 1-based display line and scrolls it
+    /// into view. The line itself is not selected, so typing inserts instead of
+    /// replacing it. Out-of-range lines beep.
+    func goToLine(_ line: Int) {
+        guard let snapshot else { return }
+        guard let range = snapshot.buffer.lineRange(atLine: line) else {
+            NSSound.beep()
+            return
+        }
+        let caret = NSRange(location: range.location, length: 0)
+        editor.setSelectedRange(caret)
+        editor.scrollRangeToVisible(caret)
+        window?.makeFirstResponder(editor)
     }
 
     /// Shows the document's text. Without a selection, as for an edit made in another window of
