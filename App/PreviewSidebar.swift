@@ -431,7 +431,9 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
         // Without a selection even a single property needs an explicit choice.
         choices.isHidden = inspection.choices.isEmpty
             || (inspection.choices.count == 1 && inspection.selectedChoice != nil)
-        choices.isEnabled = true
+        // The numeric field is disabled while the preview is stale or composition is in
+        // progress; the target popup must not offer a different property then.
+        choices.isEnabled = inspection.writable
         choices.selectItem(at: inspection.selectedChoice ?? -1)
         for (label, text) in [(title, inspection.title), (binding, inspection.binding),
                               (scope, inspection.scope), (detail, inspection.detail)] {
