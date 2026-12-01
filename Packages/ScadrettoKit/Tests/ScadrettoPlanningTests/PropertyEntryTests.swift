@@ -11,7 +11,8 @@ func anEntryAcceptsTheLocalesDecimalSeparator(locale: String, text: String, valu
     #expect(PropertyEntry.value(of: text, locale: Locale(identifier: locale)) == value)
 }
 
-@Test(arguments: [("de_DE", "1.234,5"), ("en_US", "1,234"), ("en_US", "2,5"), ("de_DE", "inf"), ("de_DE", "")])
+@Test(arguments: [("de_DE", "1.234,5"), ("en_US", "1,234"), ("en_US", "2,5"), ("de_DE", "inf"), ("de_DE", ""),
+                    ("en_US", "0x10"), ("en_US", "-0x10"), ("en_US", "0x1.8p0")])
 func anAmbiguousOrNonfiniteEntryIsRefused(locale: String, text: String) {
     #expect(PropertyEntry.value(of: text, locale: Locale(identifier: locale)) == nil)
 }
