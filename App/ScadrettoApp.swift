@@ -117,6 +117,10 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
                      keyEquivalent: "")
         file.addItem(.separator())
         file.addItem(withTitle: "Export STL…", action: #selector(ScadrettoDocument.exportSTL(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Reveal in Finder",
+                     action: #selector(ScadrettoDocument.revealInFinder(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Copy Path",
+                     action: #selector(ScadrettoDocument.copyFilePath(_:)), keyEquivalent: "")
 
         let edit = addMenu("Edit", to: menu)
         edit.addItem(withTitle: "Undo", action: #selector(ScadrettoDocument.undoSource(_:)), keyEquivalent: "z")
