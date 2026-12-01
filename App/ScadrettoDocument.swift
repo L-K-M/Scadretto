@@ -1337,7 +1337,13 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         if let text = scroll.documentView as? NSTextView {
             text.isEditable = false
             text.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-            text.string = (try? SourceBuffer(bytes: bytes))?.displayText ?? String(decoding: bytes, as: UTF8.self)
+            do {
+                text.string = try SourceBuffer(bytes: bytes).displayText
+            } catch {
+                // The open path refuses invalid UTF-8; this viewer must not
+                // substitute replacement characters for bytes it cannot decode.
+                text.string = "The disk version cannot be shown: \(error.localizedDescription)"
+            }
             text.setAccessibilityLabel("Disk version of \(fileName)")
         }
         window.contentView = scroll
