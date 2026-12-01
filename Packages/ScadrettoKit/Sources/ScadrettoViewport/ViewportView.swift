@@ -207,7 +207,7 @@ public final class ViewportView: MTKView {
         super.init(frame: frame, device: device)
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
-        clearColor = MTLClearColor(red: 0.15, green: 0.16, blue: 0.19, alpha: 1)
+        updateCanvasColor()
         isPaused = true
         enableSetNeedsDisplay = true
         delegate = self
@@ -253,6 +253,7 @@ public final class ViewportView: MTKView {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        updateCanvasColor()
         removeSpaceMonitor()
         if spaceHeld { endTemporaryComparison() }
         if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
@@ -816,6 +817,22 @@ public final class ViewportView: MTKView {
         super.viewDidChangeBackingProperties()
         invalidatePresentation()
         needsDisplay = true
+    }
+
+    /// The canvas follows the system appearance so Light Mode does not leave a
+    /// near-black panel inside an otherwise light window. Overlays draw on dark
+    /// plates and keep their contrast on either background.
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateCanvasColor()
+        needsDisplay = true
+    }
+
+    private func updateCanvasColor() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        clearColor = MTLClearColor(red: isDark ? 0.15 : 0.94,
+                                   green: isDark ? 0.16 : 0.95,
+                                   blue: isDark ? 0.19 : 0.97, alpha: 1)
     }
 
     // MARK: - Camera actions
