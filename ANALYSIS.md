@@ -1419,8 +1419,8 @@ grouped input.
 
 Impact: silent source change and a surprising evaluated value.
 
-Proposal: refuse `0x` forms before parsing. Implemented in PR #166
-(`codex/refuse-hex-entry`).
+Proposal: refuse `0x` forms before parsing. Implemented in PR #166, merged
+as `df54c91`.
 
 Acceptance: `0x10`, `-0x10` and `0x1.8p0` are refused; decimal, exponent and
 locale decimal separators still parse.
@@ -1563,7 +1563,7 @@ accounts for one without duplicating active entries.
 
 | Original IDs | Disposition |
 |---|---|
-| B1 hex entry | New J11; PR #166. |
+| B1 hex entry | New J11; PR #166, merged as `df54c91`. |
 | B2 comparison hitTest | New J13. |
 | B3 worker stop race | Cleared under "worker startup and stop races". |
 | B4 global pending limit | New J14. |
