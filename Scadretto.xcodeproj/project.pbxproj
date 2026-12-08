@@ -34,6 +34,7 @@
 		FE0843EDDE20C79009CFFF87 /* ScadrettoEngineClient in Frameworks */ = {isa = PBXBuildFile; productRef = 0CBEEA630745310B4EC8FA42 /* ScadrettoEngineClient */; };
 		FEBA42DA637F14EE90D024FC /* ScadrettoViewport in Frameworks */ = {isa = PBXBuildFile; productRef = AE7808BDDD3B8F0C9AB0A6A0 /* ScadrettoViewport */; };
 		FEEB9832B98CF17B34D6752A /* editor-bom-crlf-edited.scad in Resources */ = {isa = PBXBuildFile; fileRef = 884C485CF77F5109F0C48E35 /* editor-bom-crlf-edited.scad */; };
+		D1A1C0D3B24F0E9A6C1F0001 /* Scadretto.icns in Resources */ = {isa = PBXBuildFile; fileRef = D1A1C0D3B24F0E9A6C1F0002 /* Scadretto.icns */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -72,6 +73,7 @@
 		E8E477BFBAF95B1641A1F784 /* editor-bom-crlf.scad */ = {isa = PBXFileReference; path = "editor-bom-crlf.scad"; sourceTree = "<group>"; };
 		EC5FDCF42FE991552F3F3E1B /* ScadrettoUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScadrettoUITests.swift; sourceTree = "<group>"; };
 		FB4D77D56B49D6D963EB85C0 /* Scadretto.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Scadretto.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D1A1C0D3B24F0E9A6C1F0002 /* Scadretto.icns */ = {isa = PBXFileReference; lastKnownFileType = icns; path = Scadretto.icns; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -119,6 +121,7 @@
 				CC7169339397A5290B227212 /* ScadrettoDocumentBase.m */,
 				841BAF814255F995154BA26B /* ScadrettoShaders.metal */,
 				3F3D6412F155EB359337E727 /* SourceWindowController.swift */,
+				D1A1C0D3B24F0E9A6C1F0002 /* Scadretto.icns */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -260,6 +263,7 @@
 			files = (
 				A11C0C0D3B24F0E9A6C1F002 /* Assets.xcassets in Resources */,
 				E6A1C0D3B24F0E9A6C1F0001 /* mounting-plate.scad in Resources */,
+				D1A1C0D3B24F0E9A6C1F0001 /* Scadretto.icns in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

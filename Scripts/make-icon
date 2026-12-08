@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Regenerates App/Scadretto.icns from Scripts/make-icon.swift.
+set -euo pipefail
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+swiftc -O "$root/Scripts/make-icon.swift" -o "$work/make-icon"
+"$work/make-icon" --compact "$work/compact-1024.png"
+"$work/make-icon" "$work/detail-1024.png"
+
+iconset="$work/Scadretto.iconset"
+mkdir -p "$iconset"
+sips -z 16 16 "$work/compact-1024.png" --out "$iconset/icon_16x16.png" >/dev/null
+sips -z 32 32 "$work/compact-1024.png" --out "$iconset/icon_16x16@2x.png" >/dev/null
+sips -z 32 32 "$work/compact-1024.png" --out "$iconset/icon_32x32.png" >/dev/null
+sips -z 64 64 "$work/compact-1024.png" --out "$iconset/icon_32x32@2x.png" >/dev/null
+sips -z 128 128 "$work/compact-1024.png" --out "$iconset/icon_128x128.png" >/dev/null
+sips -z 256 256 "$work/detail-1024.png" --out "$iconset/icon_128x128@2x.png" >/dev/null
+sips -z 256 256 "$work/detail-1024.png" --out "$iconset/icon_256x256.png" >/dev/null
+sips -z 512 512 "$work/detail-1024.png" --out "$iconset/icon_256x256@2x.png" >/dev/null
+sips -z 512 512 "$work/detail-1024.png" --out "$iconset/icon_512x512.png" >/dev/null
+sips -z 1024 1024 "$work/detail-1024.png" --out "$iconset/icon_512x512@2x.png" >/dev/null
+
+iconutil -c icns "$iconset" -o "$root/App/Scadretto.icns"
+echo "Wrote $root/App/Scadretto.icns"
