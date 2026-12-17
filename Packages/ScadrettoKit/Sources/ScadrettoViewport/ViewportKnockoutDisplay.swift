@@ -428,8 +428,11 @@ final class KnockoutDisplay {
         }
 
         // The contact shadow darkens as the knockout leaves and widens as it rises.
-        let darkness = Float(min(fraction * 4, 1) * (1 - 0.45 * min(fraction, 1)) * (passive ? 0.25 : 0.42))
-            * opacity
+        // Split into named terms: older compilers time out type-checking the product in one line.
+        let leaving: Double = min(fraction * 4, 1)
+        let widening: Double = 1 - 0.45 * min(fraction, 1)
+        let peak: Double = passive ? 0.25 : 0.42
+        let darkness = Float(leaving * widening * peak) * opacity
         if darkness > 0.01, knockout.restingPoint != nil {
             let outer = radius * (1.5 + 0.6 * min(fraction, 1))
             let inner = Float(min(radius * 0.85 / outer, 0.95))
