@@ -12,8 +12,12 @@ import ScadrettoViewport
 ///
 /// Sounds play only when the View menu's Knockout Sounds is on and macOS plays user interface
 /// sound effects.
-@MainActor
-final class KnockoutSounds {
+///
+/// Every engine call runs on `queue`, never on the main thread. The first sound starts CoreAudio,
+/// which takes a moment and can wait on other system services: on one Mac it blocked for eleven
+/// seconds, and on the main thread that froze the first lift. The engine, player, buffers and
+/// counters are touched only on `queue`, which is why the class can be `@unchecked Sendable`.
+final class KnockoutSounds: @unchecked Sendable {
     static let shared = KnockoutSounds()
     static let enabledKey = "knockoutSoundsEnabled"
 
@@ -22,17 +26,25 @@ final class KnockoutSounds {
     private static let noteSpacing = 0.035
     private static let maximumNotes = 8
     private static let scale: [Double] = [1, 9.0 / 8, 5.0 / 4, 3.0 / 2, 5.0 / 3, 2, 9.0 / 4, 5.0 / 2]
+    /// A sound still waiting for the queue after this long is dropped: late is worse than silent.
+    private static let staleAfter = DispatchTimeInterval.milliseconds(250)
 
-    private let engine = AVAudioEngine()
+    private let queue = DispatchQueue(label: "ch.lkmc.Scadretto.knockoutSounds", qos: .userInitiated)
+    // Created on `queue` at the first sound, because creating its output starts CoreAudio.
+    private lazy var engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private let format = AVAudioFormat(standardFormatWithSampleRate: KnockoutSounds.sampleRate, channels: 1)!
     private var liftBuffers: [Int: AVAudioPCMBuffer] = [:]
-    private lazy var punchBuffer = render(seconds: 0.26) { t in Self.thump(t, from: 150, to: 58, decay: 0.07) * 0.9
-        + Self.tick(t, frequency: 2_350, decay: 0.028) * 0.22 + Self.noise(t, decay: 0.004) * 0.35 }
+    // The thump and the contact click peak together at the onset, so the sum is scaled to stay
+    // below full scale, and the punch's volume makes up for it.
+    private lazy var punchBuffer = render(seconds: 0.26) { t in (Self.thump(t, from: 150, to: 58, decay: 0.07) * 0.9
+        + Self.tick(t, frequency: 2_350, decay: 0.028) * 0.22 + Self.noise(t, decay: 0.004) * 0.35) * 0.85 }
     private lazy var rejectedBuffer = render(seconds: 0.2) { t in Self.thump(t, from: 110, to: 70, decay: 0.05) * 0.55 }
     private lazy var seatedBuffer = render(seconds: 0.12) { t in
         Self.tick(t, frequency: 540, decay: 0.022) * 0.5 + Self.tick(t, frequency: 1_180, decay: 0.012) * 0.15 }
     private var isConnected = false
+    /// Counts scheduled sounds, so only the last one to finish pauses the engine.
+    private var scheduled = 0
 
     var isEnabled: Bool {
         get { UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true }
@@ -45,8 +57,16 @@ final class KnockoutSounds {
             ?? true
     }
 
+    /// Queues the sound for an event and returns at once.
     func play(_ event: ViewportKnockoutEvent) {
         guard isEnabled, systemAllowsInterfaceSounds else { return }
+        let deadline = DispatchTime.now() + Self.staleAfter
+        queue.async { [self] in schedule(event, before: deadline) }
+    }
+
+    private func schedule(_ event: ViewportKnockoutEvent, before deadline: DispatchTime) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard DispatchTime.now() <= deadline else { return }
         let buffer: AVAudioPCMBuffer
         let volume: Float
         switch event {
@@ -55,7 +75,7 @@ final class KnockoutSounds {
             volume = 0.16
         case .punched:
             buffer = punchBuffer
-            volume = 0.42
+            volume = 0.49
         case .rejected:
             buffer = rejectedBuffer
             volume = 0.3
@@ -64,9 +84,28 @@ final class KnockoutSounds {
             volume = 0.14
         }
         guard start() else { return }
+        // Starting the engine can itself take long enough to make the sound late.
+        guard DispatchTime.now() <= deadline else {
+            if !player.isPlaying { engine.pause() }
+            return
+        }
+        scheduled &+= 1
+        let sound = scheduled
         player.volume = volume
-        player.scheduleBuffer(buffer, at: nil, options: .interrupts)
+        // The shared instance lives as long as the app, so the callback can hold it.
+        player.scheduleBuffer(buffer, at: nil, options: .interrupts, completionCallbackType: .dataPlayedBack) {
+            [self] _ in queue.async { self.pause(after: sound) }
+        }
         if !player.isPlaying { player.play() }
+    }
+
+    /// A running engine keeps the output device rendering silence, so it pauses once the latest
+    /// sound has played. A sound interrupted by a newer one finishes early and leaves it running.
+    private func pause(after sound: Int) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard sound == scheduled, engine.isRunning else { return }
+        player.stop()
+        engine.pause()
     }
 
     private func start() -> Bool {
