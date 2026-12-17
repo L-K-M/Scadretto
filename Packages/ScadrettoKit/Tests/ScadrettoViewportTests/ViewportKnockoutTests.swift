@@ -536,6 +536,51 @@ private func expectDragOutwardWidens(world: simd_double4x4, sourceLine: SourceLo
     #expect(!display.press(value: 3), "only affected knockouts punch")
 }
 
+@Test func anUncenteredCutterLiftsAboutTheMiddleOfItsBounds() {
+    // cube([10, 4, 2]) has its origin at a corner, so its axis runs through the middle instead.
+    let pocket = knockout(id: 1, world: translation(SIMD3(20, 0, 0)),
+                          bounds: ViewportBounds(min: .zero, max: SIMD3(10, 4, 2)))
+    #expect(close(pocket.axisPoint(atLocalZ: 2), SIMD3(25, 2, 2)))
+
+    // A centered cutter keeps its origin, and so does a five-sided cylinder whose bounds sit
+    // slightly off its axis, so its diameter handle stays on the true axis.
+    #expect(close(ViewportKnockout.localAxisPoint(in: unitBounds, atZ: 1), SIMD3(0, 0, 1)))
+    let pentagon = ViewportBounds(min: SIMD3(-0.809, -0.951, 0), max: SIMD3(1, 0.951, 1))
+    #expect(close(ViewportKnockout.localAxisPoint(in: pentagon, atZ: 0), .zero))
+}
+
+@MainActor
+@Test func aGrabbedUncenteredCutterCentersOnItsOwnBody() throws {
+    let bounds = ViewportBounds(min: .zero, max: SIMD3(10, 4, 2))
+    let pocket = knockout(id: 1, bounds: bounds)
+    let display = floatingDisplay([pocket], meshes: [1: box(bounds)])
+    let view = transform()
+    let lift = pocket.liftDistance(sceneRadius: 50)
+    let screen = try #require(view.project(SIMD3(5, 2, lift + 1)))
+
+    let hit = try #require(display.hit(at: CGPoint(x: screen.x, y: screen.y), transform: view, sceneRadius: 50,
+                                       value: nil))
+    #expect(abs(hit.restingAxisPoint.x - 5) < 1e-6 && abs(hit.restingAxisPoint.y - 2) < 1e-6)
+    #expect(abs(hit.liftedAxisPoint.x - 5) < 1e-6 && abs(hit.liftedAxisPoint.y - 2) < 1e-6)
+}
+
+@MainActor
+@Test func overlaysCanFollowALiftedKnockoutIntoTheAir() {
+    let hole = knockout(id: 3, world: translation(SIMD3(10, 0, 0)))
+    let display = floatingDisplay([hole])
+    let lift = display.lift(for: 3, sceneRadius: 50)
+    #expect(lift.map { close($0, SIMD3(0, 0, hole.liftDistance(sceneRadius: 50))) } == true)
+    #expect(display.lift(for: 4, sceneRadius: 50) == nil, "an instance without a knockout stays put")
+
+    // Punched home, the knockout is back in its hole and so is the overlay's point.
+    #expect(display.press(value: 4))
+    for _ in 0..<60 { _ = display.advance(seconds: 1.0 / 60) }
+    #expect(display.lift(for: 3, sceneRadius: 50).map { simd_length($0) < 1e-9 } == true)
+
+    _ = display.show(nil)
+    #expect(display.lift(for: 3, sceneRadius: 50) == nil)
+}
+
 @MainActor
 @Test func displayReportsPunchAfterTheProofAndClearsOnDismiss() {
     let display = floatingDisplay([knockout(id: 1), knockout(id: 2)])

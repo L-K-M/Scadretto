@@ -79,8 +79,19 @@ public struct ViewportKnockout: Equatable, Sendable {
 
     /// The world point on the axis at a local height, before lifting.
     func axisPoint(atLocalZ z: Double) -> SIMD3<Double> {
-        let point = world * SIMD4(0, 0, z, 1)
+        let point = world * SIMD4(Self.localAxisPoint(in: localBounds, atZ: z), 1)
         return SIMD3(point.x, point.y, point.z)
+    }
+
+    /// The local point at height `z` that the lift axis passes through. It is the local origin
+    /// when that lies near the middle of the cross section, as for a cylinder, including one whose
+    /// few sides leave its bounds slightly off center. Otherwise it is the middle of the bounds,
+    /// as for an uncentered `cube` whose origin is a corner, so rings, shadow and grab stay on it.
+    public static func localAxisPoint(in bounds: ViewportBounds, atZ z: Double) -> SIMD3<Double> {
+        let middle = SIMD2((bounds.min.x + bounds.max.x) / 2, (bounds.min.y + bounds.max.y) / 2)
+        let half = SIMD2((bounds.max.x - bounds.min.x) / 2, (bounds.max.y - bounds.min.y) / 2)
+        let originNearMiddle = abs(middle.x) <= half.x * 0.25 && abs(middle.y) <= half.y * 0.25
+        return originNearMiddle ? SIMD3(0, 0, z) : SIMD3(middle.x, middle.y, z)
     }
 
     /// Full travel out of the material: its own length plus a clearance scaled to the scene, so a

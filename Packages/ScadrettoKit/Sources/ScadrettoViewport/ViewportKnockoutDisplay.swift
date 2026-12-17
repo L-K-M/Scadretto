@@ -185,11 +185,11 @@ final class KnockoutDisplay {
         return knockout.axis * knockout.liftDistance(sceneRadius: sceneRadius) * max(slot.spring.position, 0)
     }
 
-    /// The live knockout's display offset for an instance, so other overlays can follow it.
-    func displayOffset(for instance: UInt32, value: Double?, sceneRadius: Double) -> SIMD3<Double>? {
-        guard let set, let index = set.knockouts.firstIndex(where: { $0.id == instance }),
-              let lift = lift(at: index, sceneRadius: sceneRadius) else { return nil }
-        return lift + set.proposal(for: set.knockouts[index], value: value ?? committedValue).offset
+    /// The live knockout's lift for an instance, so overlays that point at it can follow it into
+    /// the air. Nil when no knockout draws the instance.
+    func lift(for instance: UInt32, sceneRadius: Double) -> SIMD3<Double>? {
+        guard let set, let index = set.knockouts.firstIndex(where: { $0.id == instance }) else { return nil }
+        return lift(at: index, sceneRadius: sceneRadius)
     }
 
     // MARK: - Hit testing

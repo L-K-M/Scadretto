@@ -200,7 +200,7 @@ struct PreviewGeometry: Sendable {
         guard simd_length(axisColumn) > 1e-12, simd_length(radialColumn) > 1e-12 else { return nil }
         let axis = simd_normalize(axisColumn)
         let radial = simd_normalize(radialColumn)
-        let top = Self.point(SIMD3(0, 0, local.max.z), in: world)
+        let top = Self.point(ViewportKnockout.localAxisPoint(in: local, atZ: local.max.z), in: world)
         let length = (local.max.z - local.min.z) * simd_length(axisColumn)
         let radius = max(local.size.x, local.size.y) / 2 * simd_length(radialColumn)
         let origin = top + radial * (radius * 1.3) + axis * (length + radius)

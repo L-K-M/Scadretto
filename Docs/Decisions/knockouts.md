@@ -54,7 +54,7 @@ Knockouts changes the thing being edited, not just how an edit is confirmed. A h
 
 The honesty rule decided the motion. A knockout is only a proposal surface. The brass part is always the last proven result, and the punch holds at the bottom until the worker's mesh arrives. On a slow evaluation the knockouts stay down, and the stale dim appears only after 0.4 seconds. The rise is therefore the confirmation, and you can feel it without reading a status label.
 
-The prototype on `design/delicious-prototype` includes:
+The implementation includes:
 
 - **The glass.** A depth prepass leaves one clean layer of glass with a Fresnel rim.
 - **The lift.** Knockouts lift along their own local Z axis, so they also leave side walls correctly, spaced 35 ms apart in iteration order.
@@ -65,7 +65,7 @@ The prototype on `design/delicious-prototype` includes:
 - **Sound.** Synthesized notes for the lift, punch, rejection and seating. They follow the system's interface sound setting and a View menu toggle.
 - **Accessibility.** Reduce Motion replaces all travel with immediate states, and Increase Contrast strengthens the glass.
 
-Small, tested rules keep this calm in daily use. A new evaluation for the same selection continues the knockouts already in the air rather than lifting them again, and turning Lift All off leaves the selected knockouts where they are. A click that loses a race with a redraw still selects. Only a property that drives a subtracted operand lifts anything.
+Small, tested rules keep this calm in daily use. A new evaluation for the same selection continues the knockouts already in the air rather than lifting them again, and turning Lift All off leaves the selected knockouts where they are. A click that loses a race with a redraw still selects. Only a property that drives a subtracted operand lifts anything. The shared-source constellation's rays follow knockouts into the air, a cutter whose origin is a corner lifts about its own middle, and the caliper's receipt stays out of the way of a punch.
 
 ## What I deliberately did not do
 

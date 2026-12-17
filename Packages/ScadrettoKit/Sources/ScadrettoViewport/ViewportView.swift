@@ -558,10 +558,11 @@ public final class ViewportView: MTKView {
     /// Whether knockouts are on screen.
     public var showsKnockouts: Bool { knockouts.count > 0 }
 
-    /// Where a lifted knockout currently draws an instance, as a world offset from the part, so
-    /// overlays that point at instances can follow it into the air.
-    public func knockoutOffset(for instance: UInt32) -> SIMD3<Double>? {
-        knockouts.displayOffset(for: instance, value: handleDragState?.value, sceneRadius: upload.sceneRadius)
+    /// How far a knockout currently lifts an instance out of the part, as a world offset along its
+    /// axis, so overlays that point at instances can follow it into the air. A drag's own travel
+    /// is not included. Nil when no knockout draws the instance.
+    public func knockoutLift(for instance: UInt32) -> SIMD3<Double>? {
+        knockouts.lift(for: instance, sceneRadius: upload.sceneRadius)
     }
 
     /// The knockouts stand in for the handle when one of them can be grabbed for it.
@@ -808,8 +809,9 @@ public final class ViewportView: MTKView {
                 let reading = caliper.reading
                 cancelHandleDrag()
                 if onEditCommit?(current.sceneID, drag.handle.id, value) == true, var reading {
-                    // A lifted knockout shows the change; the caliper plate would cover it.
-                    guard !knockoutsOwnHandle else { return finishPress() }
+                    // Punched knockouts show the change; the caliper plate would cover them. The
+                    // commit has already replaced the edit handle, so ask whether it punched.
+                    guard !knockouts.isPressing else { return finishPress() }
                     reading.recorded = true
                     caliper.reading = reading
                     receiptTask = Task { [weak self] in
