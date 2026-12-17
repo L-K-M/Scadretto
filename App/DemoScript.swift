@@ -16,6 +16,7 @@ import AppKit
 ///     choose "Pitch"                (an item of the first pop-up button that offers it)
 ///     scroll 300 310 3              (mouse wheel lines at a point)
 ///     action undoSource:            (a document action, as its menu item would send it)
+///     snapshot NAME                 (the window's AppKit views, for overlays the frames lack)
 @MainActor
 enum DemoScript {
     static func startIfRequested() {
@@ -102,6 +103,8 @@ enum DemoScript {
                   let popup = popups(in: root).first(where: { $0.itemTitles.contains(title) }) else { return }
             popup.selectItem(withTitle: title)
             if let action = popup.action { NSApp.sendAction(action, to: popup.target, from: popup) }
+        case "snapshot":
+            snapshot(named: parts.count > 1 ? parts[1] : "window")
         case "action":
             guard parts.count > 1 else { return }
             let document = (viewport?.window?.windowController as? SourceWindowController)?.document
@@ -117,6 +120,24 @@ enum DemoScript {
         default:
             break
         }
+    }
+
+    /// Overlays such as the constellation and the caliper are AppKit views, which the Metal frame
+    /// capture leaves out. This renders the window's views into snapshot-NAME.png in the capture
+    /// directory and notes the viewport's rectangle in its pixels, so the overlay can be laid
+    /// over the frame drawn at the same moment. The viewport's own Metal content stays empty.
+    private static func snapshot(named name: String) {
+        guard let directory = ProcessInfo.processInfo.environment["SCADRETTO_FRAME_CAPTURE_DIR"],
+              let viewport, let content = viewport.window?.contentView,
+              let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return }
+        content.cacheDisplay(in: content.bounds, to: bitmap)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: URL(fileURLWithPath: directory).appending(path: "snapshot-\(name).png"))
+        let scale = CGFloat(bitmap.pixelsWide) / max(content.bounds.width, 1)
+        var rect = content.convert(viewport.bounds, from: viewport)
+        if !content.isFlipped { rect.origin.y = content.bounds.height - rect.maxY }
+        note("snapshot \(name): viewport at \(Int(rect.minX * scale)),\(Int(rect.minY * scale)) "
+            + "\(Int(rect.width * scale))x\(Int(rect.height * scale)) px")
     }
 
     private static func popups(in view: NSView) -> [NSPopUpButton] {
