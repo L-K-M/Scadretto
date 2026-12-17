@@ -24,6 +24,10 @@ public struct ViewportMeshUpload: Sendable {
     /// Interleaved vertices: position (render space) + normal.
     var vertexData: [ViewportVertex]
     var indices: [UInt32]
+    /// One unit normal per kept triangle, in index order, following the stored winding. The
+    /// fragment shader looks it up by primitive ID, so flat CAD faces shade exactly even where
+    /// multisampling covers hair-thin sliver triangles.
+    var faceNormals: [SIMD4<Float>]
     /// World-space bounds of the mesh, or nil when empty.
     var bounds: ViewportBounds?
     /// Double-precision origin subtracted from `positions`.
@@ -54,6 +58,8 @@ public struct ViewportMeshUpload: Sendable {
         var normals = [SIMD3<Float>](repeating: .zero, count: mesh.positions.count)
         var cleanIndices: [UInt32] = []
         cleanIndices.reserveCapacity(mesh.indices.count)
+        var faces: [SIMD4<Float>] = []
+        faces.reserveCapacity(mesh.indices.count / 3)
         var cursor = 0
         while cursor + 2 < mesh.indices.count {
             let i0 = Int(mesh.indices[cursor])
@@ -65,11 +71,17 @@ public struct ViewportMeshUpload: Sendable {
             cleanIndices.append(contentsOf: [UInt32(i0), UInt32(i1), UInt32(i2)])
             // Unnormalized cross product weights by triangle area.
             let face = simd_cross(positions[i1] - positions[i0], positions[i2] - positions[i0])
+            // The double-precision cross product keeps tiny slivers' directions accurate.
+            let exact = simd_cross(mesh.positions[i1] - mesh.positions[i0], mesh.positions[i2] - mesh.positions[i0])
+            let length = simd_length(exact)
+            let unit = length > 0 && length.isFinite ? SIMD3<Float>(exact / length) : SIMD3<Float>(0, 0, 1)
+            faces.append(SIMD4(unit, 0))
             normals[i0] += face
             normals[i1] += face
             normals[i2] += face
         }
         indices = cleanIndices
+        faceNormals = faces
 
         vertexData = mesh.positions.indices.map { index in
             let position = positions[index]

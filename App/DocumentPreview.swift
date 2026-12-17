@@ -145,9 +145,76 @@ struct PreviewGeometry: Sendable {
         return extents
     }
 
+    /// Knockouts drawn for one selection, at most this many.
+    static let knockoutLimit = 128
+
+    /// The subtracted operands an edit drives, lifted out of the part as knockouts. With
+    /// `includeAll`, every other cutter in the scene comes along as a passive knockout, in scene
+    /// order so the set keeps its knockouts in the air as the selection changes.
+    ///
+    /// Travel per unit follows each traced translation down to the operands that inherit it, as
+    /// the constellation does. Only rims the worker proved to follow the dragged literal scale.
+    func knockouts(key: String, affected: [UInt32], lead: UInt32?, rims: [UInt32],
+                   motions: [UInt32: ViewportLinearGuide], baseline: Double?, draggedValueIsDiameter: Bool,
+                   includeAll: Bool) -> ViewportKnockoutSet? {
+        let affectedOperands = Set(scene.renderedOperands(below: affected))
+        let leadOperands = lead.map { Set(scene.renderedOperands(below: [$0])) } ?? []
+        let rimIDs = Set(rims)
+        var inherited: [UInt32: SIMD3<Double>] = [:]
+        var knockouts: [ViewportKnockout] = []
+        var used: [UInt32: ViewportMesh] = [:]
+        var omitted = 0
+        for instance in scene.instances {
+            let travel = (instance.parent.flatMap { inherited[$0] } ?? .zero)
+                + (motions[instance.id]?.worldUnitsPerValue ?? .zero)
+            if travel != .zero { inherited[instance.id] = travel }
+            guard let operand = occurrences[instance.id], operand.isSubtracted,
+                  operand.world.isInvertibleFrame, !instance.opaqueFrame,
+                  let mesh = meshes[operand.meshID], let box = bounds[operand.meshID] else { continue }
+            let isAffected = affectedOperands.contains(instance.id)
+            guard isAffected || includeAll else { continue }
+            guard knockouts.count < Self.knockoutLimit else {
+                if isAffected { omitted += 1 }
+                continue
+            }
+            let local = ViewportBounds(min: box.min, max: box.max)
+            knockouts.append(ViewportKnockout(
+                id: instance.id, meshID: operand.meshID, world: operand.world,
+                role: isAffected ? .affected : .passive, isLead: isAffected && leadOperands.contains(instance.id),
+                followsDiameter: isAffected && rimIDs.contains(instance.id),
+                worldUnitsPerValue: isAffected ? travel : .zero,
+                restingPoint: restingPoint(world: operand.world, local: local), localBounds: local))
+            used[operand.meshID] = mesh
+        }
+        guard !knockouts.isEmpty else { return nil }
+        return ViewportKnockoutSet(key: key, knockouts: knockouts, meshes: used, baseline: baseline,
+                                   draggedValueIsDiameter: draggedValueIsDiameter, omitted: omitted)
+    }
+
+    /// Where a knockout's shadow falls: the first proven surface met coming down its axis from
+    /// above, just outside its rim, projected back onto the axis.
+    private func restingPoint(world: simd_double4x4, local: ViewportBounds) -> SIMD3<Double>? {
+        guard let picker else { return nil }
+        let axisColumn = Self.xyz(world.columns.2)
+        let radialColumn = Self.xyz(world.columns.0)
+        guard simd_length(axisColumn) > 1e-12, simd_length(radialColumn) > 1e-12 else { return nil }
+        let axis = simd_normalize(axisColumn)
+        let radial = simd_normalize(radialColumn)
+        let top = Self.point(ViewportKnockout.localAxisPoint(in: local, atZ: local.max.z), in: world)
+        let length = (local.max.z - local.min.z) * simd_length(axisColumn)
+        let radius = max(local.size.x, local.size.y) / 2 * simd_length(radialColumn)
+        let origin = top + radial * (radius * 1.3) + axis * (length + radius)
+        guard let hit = picker.pick(along: ViewportRay(origin: origin, direction: -axis))?.hit else { return nil }
+        let height = simd_dot(hit.point - top, axis)
+        // A surface far below the cutter belongs to something else.
+        guard height > -length * 1.05 else { return nil }
+        return top + axis * height
+    }
+
     /// The operands below these instances, and how many did not fit the budget.
-    func ghost(for instanceIDs: [UInt32]) -> (mesh: ViewportMesh?, omitted: Int) {
-        let operands = scene.renderedOperands(below: instanceIDs).compactMap { occurrences[$0] }
+    func ghost(for instanceIDs: [UInt32], excluding excluded: Set<UInt32> = []) -> (mesh: ViewportMesh?, omitted: Int) {
+        let operands = scene.renderedOperands(below: instanceIDs).filter { !excluded.contains($0) }
+            .compactMap { occurrences[$0] }
         let ghost = ViewportGhost(operands: operands, meshes: meshes)
         return (ghost.mesh, ghost.omitted)
     }
