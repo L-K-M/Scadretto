@@ -18,7 +18,8 @@ All notable changes to this project are documented here. The format follows
   projection, edges, axes, constellation and comparison.
 - Model > Model Statistics reports counts, bounds, surface area, volume,
   instances and operands for the accepted mesh.
-- Model > Reveal in Model selects the instance of the module call under the caret.
+- Model > Reveal in Model selects the instance of the module call under the
+  caret.
 - File > Open Recent.
 - Help > Keyboard Shortcuts, a searchable shortcut guide.
 - Viewport states for first launch, evaluation, empty results and failures,
