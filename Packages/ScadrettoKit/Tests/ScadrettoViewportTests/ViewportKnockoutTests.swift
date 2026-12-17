@@ -56,8 +56,11 @@ private func run(_ motion: inout KnockoutMotion, seconds: Double) -> [KnockoutMo
 
 @Test func newKnockoutsLiftInIterationOrderAndSettle() {
     var motion = KnockoutMotion()
-    #expect(motion.show(carrying: [nil, nil, nil], generation: 1) == .lifted(count: 3))
-    #expect(motion.slots.map(\.delay) == [0, KnockoutMotion.liftStagger, 2 * KnockoutMotion.liftStagger])
+    // Typed up front: older compilers are slow to infer these literals inside #expect.
+    let newcomers: [Int?] = [nil, nil, nil]
+    let delays: [Double] = [0, KnockoutMotion.liftStagger, 2 * KnockoutMotion.liftStagger]
+    #expect(motion.show(carrying: newcomers, generation: 1) == .lifted(count: 3))
+    #expect(motion.slots.map(\.delay) == delays)
     #expect(!motion.isIdle)
 
     _ = run(&motion, seconds: 0.05)
