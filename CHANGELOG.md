@@ -10,6 +10,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Knockouts: selecting a feature driven by a subtracted operand lifts the
+  cutters it drives out of the part as glass. Drag one to preview the edit.
+  Releasing punches them back in, and they rise again once the result is
+  proven. Model > Lift All Knockouts (Shift-Command-K) shows every cutter,
+  and View > Knockout Sounds turns their sounds off.
 - File > Export STL writes the accepted mesh as binary STL. Export is
   unavailable while the preview is pending, stale, failed or empty.
 - An orientation gizmo in the viewport corner snaps to standard views, and
@@ -32,12 +37,15 @@ All notable changes to this project are documented here. The format follows
 - Console messages are colored by severity.
 - Escape cancels an inspector edit and restores the accepted value.
 - Model statistics are computed off the main thread.
+- The viewport renders with 4x multisampling.
 
 ### Fixed
 
 - Replace All and multi-selection typing leave the caret after the last
   replacement.
 - Dimension fields refuse hexadecimal entry instead of converting it.
+- A viewport click is no longer dropped when a frame is drawn between press
+  and release.
 
 ## [0.1.1] - 2026-11-28
 
