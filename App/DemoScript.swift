@@ -15,6 +15,7 @@ import AppKit
 ///     menu Model "Lift All Knockouts"
 ///     choose "Pitch"                (an item of the first pop-up button that offers it)
 ///     scroll 300 310 3              (mouse wheel lines at a point)
+///     action undoSource:            (a document action, as its menu item would send it)
 @MainActor
 enum DemoScript {
     static func startIfRequested() {
@@ -33,6 +34,13 @@ enum DemoScript {
                 await run(line)
             }
         }
+    }
+
+    /// Writes an app event to standard error beside the script's own lines, so a recording can
+    /// be checked against what the app reported. Silent unless a script is running.
+    static func note(_ message: String) {
+        guard ProcessInfo.processInfo.environment["SCADRETTO_DEMO_SCRIPT"] != nil else { return }
+        FileHandle.standardError.write(Data("demo: \(message)\n".utf8))
     }
 
     private static var viewport: NSView? {
@@ -94,6 +102,10 @@ enum DemoScript {
                   let popup = popups(in: root).first(where: { $0.itemTitles.contains(title) }) else { return }
             popup.selectItem(withTitle: title)
             if let action = popup.action { NSApp.sendAction(action, to: popup.target, from: popup) }
+        case "action":
+            guard parts.count > 1 else { return }
+            let document = (viewport?.window?.windowController as? SourceWindowController)?.document
+            NSApp.sendAction(Selector(parts[1]), to: document, from: nil)
         case "menu":
             let quoted = line.split(separator: "\"").map(String.init)
             guard parts.count > 1, quoted.count > 1,

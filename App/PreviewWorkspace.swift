@@ -5,11 +5,12 @@ import ScadrettoViewport
 
 @MainActor
 final class PreviewWorkspace {
-    private struct PendingComparison {
+    /// The evaluation of one written edit: its request, on the key it was written after, at the
+    /// source revision it produced.
+    private struct ExpectedResult {
         let request: UUID
         let key: EvaluationKey
         let revision: UInt64
-        let change: ViewportView.Comparison
 
         func matches(_ result: EvaluationResult) -> Bool {
             result.requestID == request && result.key.documentID == key.documentID
@@ -17,6 +18,13 @@ final class PreviewWorkspace {
                 && result.key.resolutionDigest == key.resolutionDigest
                 && result.key.optionsDigest == key.optionsDigest && result.key.workerBuild == key.workerBuild
         }
+    }
+
+    private struct PendingComparison {
+        let expected: ExpectedResult
+        let change: ViewportView.Comparison
+
+        func matches(_ result: EvaluationResult) -> Bool { expected.matches(result) }
     }
 
     let panel = NSView()
@@ -45,6 +53,9 @@ final class PreviewWorkspace {
     /// Escape in the model with knockouts up: clear the selection.
     var onDismissSelection: (() -> Void)?
     private var pendingComparison: PendingComparison?
+    /// The evaluation pressed knockouts wait on. Only its result proves the punch; any other
+    /// ending, including the result of an undo issued first, lifts them unproven.
+    private var pendingPunch: ExpectedResult?
     private(set) var ghostOmitted = 0
     private var candidateHit: SIMD3<Double>?
     private var announcedState: SceneState?
@@ -151,6 +162,9 @@ final class PreviewWorkspace {
         viewport?.onEditPreview = { [weak sidebar = self.sidebar] value in sidebar?.inspector.showPreview(value) }
         viewport?.onComparisonChange = { [weak self] in self?.updateComparisonButton() }
         viewport?.onKnockoutEvent = { event in
+            #if DEBUG
+            DemoScript.note("knockout \(event)")
+            #endif
             KnockoutSounds.shared.play(event)
             if case .lifted(let count) = event {
                 Announcements.post("\(count) \(count == 1 ? "knockout" : "knockouts") lifted", priority: .low)
@@ -191,7 +205,25 @@ final class PreviewWorkspace {
     private static let evaluatingAnnouncementDelay = 1.5
 
     func expectComparison(_ change: ViewportView.Comparison, request: UUID, after key: EvaluationKey, revision: UInt64) {
-        pendingComparison = PendingComparison(request: request, key: key, revision: revision, change: change)
+        pendingComparison = PendingComparison(expected: ExpectedResult(request: request, key: key, revision: revision),
+                                              change: change)
+    }
+
+    /// Punches the knockouts after an edit was written, to be proven by the evaluation of
+    /// `request`. Without a scheduled evaluation nothing can prove it, so they lift at once.
+    func punchKnockouts(value: Double, request: UUID?, after key: EvaluationKey, revision: UInt64) {
+        guard let viewport, viewport.pressKnockouts(value: value) else { return }
+        guard let request else {
+            viewport.releaseKnockouts(proved: false)
+            return
+        }
+        pendingPunch = ExpectedResult(request: request, key: key, revision: revision)
+    }
+
+    private func releaseKnockouts(provenBy result: EvaluationResult?) {
+        let proved = result.map { pendingPunch?.matches($0) == true } ?? false
+        pendingPunch = nil
+        viewport?.releaseKnockouts(proved: proved)
     }
 
     private func configureStateCard() {
@@ -282,12 +314,12 @@ final class PreviewWorkspace {
             }
         case .cancelled:
             discardPendingComparison()
-            viewport?.releaseKnockouts(proved: false)
+            releaseKnockouts(provenBy: nil)
             setPending("Preview canceled")
             announce(.canceled, "Preview canceled")
         case .failure(let reason):
             discardPendingComparison()
-            viewport?.releaseKnockouts(proved: false)
+            releaseKnockouts(provenBy: nil)
             setPending(reason)
             announce(.failed(reason), status.stringValue, priority: .high)
         case .outcome(let outcome, let geometry):
@@ -309,10 +341,14 @@ final class PreviewWorkspace {
                 ghostIDs = []
                 selectionGhostIDs = []
                 hoverGhostID = nil
+                // Instance IDs belong to one scene; the next showKnockouts names this scene's.
+                knockoutIDs = []
                 ghostOmitted = 0
                 // The last scene's handle must not be drawn or presented over this one.
                 viewport?.showLinear(handle: nil, guides: [])
                 viewport?.setMesh(geometry?.upload, sceneID: result.requestID, comparison: change)
+                // The new holes are in place under the punch before it lifts.
+                releaseKnockouts(provenBy: result)
                 viewport?.setSceneStale(false)
                 updateFrameStatus()
                 viewport?.setAccessibilityHelp(mesh.map {
@@ -320,7 +356,7 @@ final class PreviewWorkspace {
                 } ?? "This evaluation has no solid geometry.")
                 announce(.ready, label)
             case .modelError, .unsupportedDimension:
-                viewport?.releaseKnockouts(proved: false)
+                releaseKnockouts(provenBy: nil)
                 self.result = nil
                 self.geometry = nil
                 renderedStatus = nil

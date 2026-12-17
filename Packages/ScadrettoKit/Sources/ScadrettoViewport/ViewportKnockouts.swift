@@ -68,6 +68,15 @@ public struct ViewportKnockout: Equatable, Sendable {
         return max(size.x * x, size.y * y) / 2
     }
 
+    /// World radius of the narrowest cross section: the reach a thin knockout's grab slop
+    /// extends from its axis, so a long slot does not claim clicks beside its silhouette.
+    public var inscribedRadius: Double {
+        let x = simd_length(SIMD3(world.columns.0.x, world.columns.0.y, world.columns.0.z))
+        let y = simd_length(SIMD3(world.columns.1.x, world.columns.1.y, world.columns.1.z))
+        let size = localBounds.max - localBounds.min
+        return min(size.x * x, size.y * y) / 2
+    }
+
     /// The world point on the axis at a local height, before lifting.
     func axisPoint(atLocalZ z: Double) -> SIMD3<Double> {
         let point = world * SIMD4(0, 0, z, 1)

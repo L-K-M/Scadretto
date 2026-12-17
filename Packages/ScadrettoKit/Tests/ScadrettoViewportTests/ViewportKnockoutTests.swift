@@ -24,9 +24,20 @@ private func knockout(id: UInt32, world: simd_double4x4 = matrix_identity_double
                      localBounds: bounds)
 }
 
+/// A closed box filling `bounds`, wound outward.
+private func box(_ bounds: ViewportBounds) -> ViewportMesh {
+    let (l, h) = (bounds.min, bounds.max)
+    let positions = [SIMD3(l.x, l.y, l.z), SIMD3(h.x, l.y, l.z), SIMD3(h.x, h.y, l.z), SIMD3(l.x, h.y, l.z),
+                     SIMD3(l.x, l.y, h.z), SIMD3(h.x, l.y, h.z), SIMD3(h.x, h.y, h.z), SIMD3(l.x, h.y, h.z)]
+    let indices: [UInt32] = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+                             1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]
+    return ViewportMesh(positions: positions, indices: indices)
+}
+
 private func set(_ key: String, _ knockouts: [ViewportKnockout], baseline: Double? = 4,
-                 diameter: Bool = true) -> ViewportKnockoutSet {
-    ViewportKnockoutSet(key: key, knockouts: knockouts, meshes: [:], baseline: baseline,
+                 diameter: Bool = true,
+                 meshes: [UInt32: ViewportMesh] = [1: box(unitBounds)]) -> ViewportKnockoutSet {
+    ViewportKnockoutSet(key: key, knockouts: knockouts, meshes: meshes, baseline: baseline,
                         draggedValueIsDiameter: diameter)
 }
 
@@ -304,11 +315,16 @@ private func run(_ motion: inout KnockoutMotion, seconds: Double) -> [KnockoutMo
 // MARK: - Display: handles and hit testing
 
 @MainActor
-private func floatingDisplay(_ knockouts: [ViewportKnockout], diameter: Bool = true) -> KnockoutDisplay {
+private func floatingDisplay(_ knockouts: [ViewportKnockout], diameter: Bool = true,
+                             meshes: [UInt32: ViewportMesh] = [1: box(unitBounds)]) -> KnockoutDisplay {
     let display = KnockoutDisplay()
     display.reduceMotion = true
-    _ = display.show(set("k", knockouts, diameter: diameter))
+    _ = display.show(set("k", knockouts, diameter: diameter, meshes: meshes))
     return display
+}
+
+private func screen(_ point: SIMD3<Double>, _ view: ViewportTransform) -> CGPoint? {
+    view.project(point).map { CGPoint(x: $0.x, y: $0.y) }
 }
 
 private func transform() -> ViewportTransform {
@@ -350,6 +366,112 @@ private func transform() -> ViewportTransform {
     #expect(display.press(value: 6))
     #expect(display.hit(at: CGPoint(x: screen.x, y: screen.y), transform: view, sceneRadius: 50,
                         value: nil) == nil)
+}
+
+/// Grabs a lifted knockout a little to each side of its axis and checks that the derived
+/// diameter handle widens toward the pointer, wherever the axis points on screen.
+@MainActor
+private func expectDragOutwardWidens(world: simd_double4x4, sourceLine: SourceLocation = #_sourceLocation) throws {
+    let hole = knockout(id: 3, world: world)
+    let display = floatingDisplay([hole])
+    let view = transform()
+    let lift = hole.liftDistance(sceneRadius: 50)
+    let middle = hole.axisPoint(atLocalZ: 0.5) + hole.axis * lift
+    let source = ViewportEditHandle.diameter(ViewportDiameterHandle(center: hole.axisPoint(atLocalZ: 0.5),
+                                                                    radialUnit: SIMD3(1, 0, 0), diameter: 2))
+    for sign in [1.0, -1.0] {
+        let pointer = try #require(screen(middle + view.camera.right * 0.6 * sign, view), sourceLocation: sourceLine)
+        let hit = try #require(display.hit(at: pointer, transform: view, sceneRadius: 50, value: nil),
+                               sourceLocation: sourceLine)
+        guard case .diameter(let handle) = try #require(display.handle(source, grabbing: hit, transform: view),
+                                                        sourceLocation: sourceLine) else {
+            Issue.record("expected a diameter handle", sourceLocation: sourceLine)
+            return
+        }
+        let axisOnScreen = try #require(screen(hit.liftedAxisPoint, view), sourceLocation: sourceLine)
+        let rimOnScreen = try #require(screen(hit.liftedAxisPoint + handle.radialUnit * 0.5, view),
+                                       sourceLocation: sourceLine)
+        let outward = (rimOnScreen.x - axisOnScreen.x) * (pointer.x - axisOnScreen.x)
+            + (rimOnScreen.y - axisOnScreen.y) * (pointer.y - axisOnScreen.y)
+        #expect(outward > 0, "dragging away from the axis widens (side \(sign))", sourceLocation: sourceLine)
+
+        // A click selects the wall on the pointer's side.
+        let wall = display.selectionPoint(for: hit, transform: view) - hit.restingAxisPoint
+        #expect(simd_dot(wall, view.camera.right) * sign > 0, sourceLocation: sourceLine)
+    }
+}
+
+@MainActor
+@Test func dragOutwardWidensAnUprightKnockout() throws {
+    try expectDragOutwardWidens(world: translation(SIMD3(10, 0, 0)))
+}
+
+@MainActor
+@Test func dragOutwardWidensAKnockoutPointingDownTheScreen() throws {
+    // Cut from below: local +Z runs down, so the axis points down the screen.
+    try expectDragOutwardWidens(world: simd_double4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, -1, 0, 0),
+                                                                SIMD4(0, 0, -1, 0), SIMD4(10, 0, 0, 1))))
+}
+
+@MainActor
+@Test func dragOutwardWidensASideWallKnockout() throws {
+    // A side-wall hole: local +Z runs along world +X.
+    try expectDragOutwardWidens(world: simd_double4x4(columns: (SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0),
+                                                                SIMD4(1, 0, 0, 0), SIMD4(0, 10, 0, 1))))
+}
+
+@MainActor
+@Test func aLongSlotClaimsOnlyItsOwnSilhouette() throws {
+    let slotBounds = ViewportBounds(min: SIMD3(-30, -4, 0), max: SIMD3(30, 4, 1))
+    let slot = ViewportKnockout(id: 9, meshID: 2, world: matrix_identity_double4x4, role: .affected, isLead: true,
+                                followsDiameter: false, worldUnitsPerValue: .zero, restingPoint: .zero,
+                                localBounds: slotBounds)
+    let display = floatingDisplay([slot], diameter: false, meshes: [2: box(slotBounds)])
+    let view = transform()
+    let lift = slot.liftDistance(sceneRadius: 50)
+
+    let onSlotEnd = try #require(screen(SIMD3(25, 0, lift + 1), view))
+    #expect(display.hit(at: onSlotEnd, transform: view, sceneRadius: 50, value: nil)?.index == 0)
+
+    // Inside the slot's longest half-extent, but well beside it.
+    let beside = try #require(screen(SIMD3(0, 15, lift + 0.5), view))
+    #expect(display.hit(at: beside, transform: view, sceneRadius: 50, value: nil) == nil)
+}
+
+@MainActor
+@Test func aThinPinIsGrabbableJustOffItsSilhouette() throws {
+    let pinBounds = ViewportBounds(min: SIMD3(-0.05, -0.05, 0), max: SIMD3(0.05, 0.05, 2))
+    let pin = ViewportKnockout(id: 4, meshID: 3, world: matrix_identity_double4x4, role: .affected, isLead: true,
+                               followsDiameter: true, worldUnitsPerValue: .zero, restingPoint: .zero,
+                               localBounds: pinBounds)
+    let display = floatingDisplay([pin], meshes: [3: box(pinBounds)])
+    let view = transform()
+    let middle = try #require(screen(SIMD3(0, 0, pin.liftDistance(sceneRadius: 50) + 1), view))
+    let nearby = CGPoint(x: middle.x + 3, y: middle.y)
+    #expect(display.hit(at: nearby, transform: view, sceneRadius: 50, value: nil)?.index == 0)
+    let far = CGPoint(x: middle.x + 40, y: middle.y)
+    #expect(display.hit(at: far, transform: view, sceneRadius: 50, value: nil) == nil)
+}
+
+@MainActor
+@Test func reshowingSettledKnockoutsKeepsOnlyTheLiveGeneration() {
+    let display = KnockoutDisplay()
+    let holes = set("hole_d@120", [knockout(id: 1), knockout(id: 2)])
+    _ = display.show(holes)
+    for _ in 0..<180 { _ = display.advance(seconds: 1.0 / 60) }
+    #expect(display.isIdle)
+
+    // Each refresh of the same selection replaces the set while nothing moves.
+    for _ in 0..<5 { _ = display.show(holes) }
+    #expect(display.isIdle)
+    #expect(display.retainedGenerations == display.liveGenerations)
+    #expect(display.retainedGenerations.count == 1)
+
+    // Seating keeps the departing set until it lands, then releases it.
+    _ = display.show(nil)
+    #expect(display.retainedGenerations.count == 1)
+    for _ in 0..<120 { _ = display.advance(seconds: 1.0 / 60) }
+    #expect(display.retainedGenerations.isEmpty)
 }
 
 @MainActor

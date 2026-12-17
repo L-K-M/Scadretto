@@ -1019,7 +1019,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             try commit([edit], label: active.label,
                        selection: NSRange(location: editedRange.location, length: newToken.utf16.count), in: controller)
             // The knockouts punch the written value into the part and hold until it is proven.
-            workspace.viewport?.pressKnockouts(value: value)
+            workspace.punchKnockouts(value: value, request: preview?.scheduledRequestID, after: result.key,
+                                     revision: source.snapshot.revision)
             if let shown, let request = preview?.scheduledRequestID {
                 let before = shown.formatted(.number.precision(.significantDigits(1...12)).grouping(.never))
                 let after = value.formatted(.number.precision(.significantDigits(1...12)).grouping(.never))

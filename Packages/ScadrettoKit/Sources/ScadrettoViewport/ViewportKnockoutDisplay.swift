@@ -73,6 +73,10 @@ final class KnockoutDisplay {
     private var punched: Set<Int> = []
     private var impact: CFTimeInterval?
     private static let impactSeconds = 0.32
+    /// Ray-test indices of the current set's local meshes, built when first hit tested.
+    private var surfaces: [UInt32: ViewportSurfaceIndex?] = [:]
+    /// Points a pointer may miss a thin knockout by and still take hold of it.
+    private static let grabSlop = 5.0
 
     var reduceMotion: Bool {
         get { motion.reduceMotion }
@@ -86,16 +90,20 @@ final class KnockoutDisplay {
     /// Whether the live knockouts are up and still, so they can be grabbed.
     var isFloating: Bool { motion.stage == .floating && !motion.slots.isEmpty }
     var liveGenerations: Set<Int> { motion.liveGenerations }
+    /// Generations whose sets are kept for drawing. Only live ones are kept.
+    var retainedGenerations: Set<Int> { Set(retained.keys) }
 
     /// Shows a set. Returns the generation whose meshes the renderer must upload, if any, and
     /// the event to play.
     func show(_ newSet: ViewportKnockoutSet?) -> (generation: Int?, event: ViewportKnockoutEvent?) {
+        surfaces = [:]
         guard let newSet, !newSet.knockouts.isEmpty else {
             motion.dismiss()
             set = nil
             committedValue = nil
             hovered = nil
             active = nil
+            pruneRetained()
             return (nil, nil)
         }
         let carry = Self.carry(from: set, to: newSet)
@@ -106,6 +114,9 @@ final class KnockoutDisplay {
         set = newSet
         committedValue = nil
         let event = motion.show(carrying: carry, generation: generation)
+        // A set that only continues settled knockouts leaves the motion idle, so the display
+        // link that otherwise prunes will not run.
+        pruneRetained()
         return (generation, event.flatMap(Self.publicEvent))
     }
 
@@ -142,10 +153,14 @@ final class KnockoutDisplay {
 
     func advance(seconds: Double) -> [ViewportKnockoutEvent] {
         let events = motion.advance(seconds: seconds).compactMap { noteImpact(Self.publicEvent($0)) }
-        let live = motion.liveGenerations
-        retained = retained.filter { live.contains($0.key) }
+        pruneRetained()
         if let impact, CACurrentMediaTime() - impact > Self.impactSeconds { self.impact = nil }
         return events
+    }
+
+    private func pruneRetained() {
+        let live = motion.liveGenerations
+        retained = retained.filter { live.contains($0.key) }
     }
 
     private func noteImpact(_ event: ViewportKnockoutEvent?) -> ViewportKnockoutEvent? {
@@ -179,55 +194,103 @@ final class KnockoutDisplay {
 
     // MARK: - Hit testing
 
-    /// The floating knockout under a view point, nearest the eye. The test is a screen-space
-    /// capsule around each knockout's axis, padded so a thin pin is still easy to take hold of.
+    /// The floating knockout under a view point, nearest the eye. The pointer must be on the
+    /// lifted knockout's own surface, or within a few points of its axis inside its narrowest
+    /// cross section, so a thin pin is still easy to take hold of while a long slot does not
+    /// claim clicks beside it.
     func hit(at point: CGPoint, transform: ViewportTransform, sceneRadius: Double, value: Double?) -> KnockoutHit? {
         guard let set, isFloating else { return nil }
         let ray = transform.ray(throughViewPoint: point)
         var best: (hit: KnockoutHit, depth: Double)?
         for slot in motion.slots where slot.spring.position > 0.5 && slot.opacity > 0.5 {
             let knockout = set.knockouts[slot.index]
-            let lift = knockout.axis * knockout.liftDistance(sceneRadius: sceneRadius) * slot.spring.position
+            let liftDistance = knockout.liftDistance(sceneRadius: sceneRadius) * slot.spring.position
+            let lift = knockout.axis * liftDistance
             let (scale, offset) = set.proposal(for: knockout, value: value)
             let shift = lift + offset
             let bottom = knockout.axisPoint(atLocalZ: knockout.localBounds.min.z) + shift
             let top = knockout.axisPoint(atLocalZ: knockout.localBounds.max.z) + shift
             guard let a = transform.project(bottom), let b = transform.project(top),
                   (0...1).contains(a.z), (0...1).contains(b.z) else { continue }
-            let radius = knockout.radius * scale / max(transform.worldPerPoint(at: (bottom + top) / 2), 1e-9)
             let along = SIMD2(b.x - a.x, b.y - a.y)
             let lengthSquared = simd_length_squared(along)
             let relative = SIMD2(point.x - a.x, point.y - a.y)
             let t = lengthSquared > 1e-9 ? min(max(simd_dot(relative, along) / lengthSquared, 0), 1) : 0
-            let nearest = SIMD2(a.x, a.y) + along * t
-            let distance = simd_length(SIMD2(point.x, point.y) - nearest)
-            guard distance <= radius + 5 else { continue }
-            let depth = a.z + (b.z - a.z) * t
 
             // The axis point nearest the pointer ray, clamped to the knockout's length.
             let axis = top - bottom
             let w0 = ray.origin - bottom
             let aa = simd_dot(axis, axis)
-            let ab = simd_dot(axis, ray.direction)
+            let ab = simd_dot(axis, ray.direction) / max(simd_length(ray.direction), 1e-12)
+            let unitDirection = simd_normalize(ray.direction)
             let denominator = aa - ab * ab
             var s = t
             if aa > 1e-12, denominator > 1e-12 {
-                s = (simd_dot(axis, w0) - ab * simd_dot(ray.direction, w0)) / denominator
+                s = (simd_dot(axis, w0) - ab * simd_dot(unitDirection, w0)) / denominator
             }
             s = min(max(s, 0), 1)
             let lifted = bottom + axis * s
-            let side: Double = {
-                let across = SIMD2(-along.y, along.x)
-                let sign = simd_dot(SIMD2(point.x, point.y) - nearest, across)
-                // The axis seen end-on: decide by screen x instead.
-                if simd_length_squared(across) < 1e-6 { return point.x >= a.x ? 1 : -1 }
-                return sign >= 0 ? 1 : -1
-            }()
+
+            let model = set.model(for: knockout, lift: liftDistance, value: value, renderOrigin: .zero)
+            let depth: Double
+            if let surface = surfaceDepth(of: knockout, model: model, along: ray) {
+                depth = surface
+            } else {
+                let nearest = SIMD2(a.x, a.y) + along * t
+                let distance = simd_length(SIMD2(point.x, point.y) - nearest)
+                let inscribed = knockout.inscribedRadius * scale / max(transform.worldPerPoint(at: lifted), 1e-9)
+                guard distance <= inscribed + Self.grabSlop else { continue }
+                depth = simd_dot(lifted - ray.origin, ray.direction) / max(simd_length_squared(ray.direction), 1e-12)
+            }
+
+            let side = Self.side(of: point, from: lifted, toward: Self.radialDirection(across: knockout.axis,
+                                                                                       camera: transform.camera),
+                                 reach: knockout.radius * scale, transform: transform)
             let hit = KnockoutHit(index: slot.index, knockout: knockout, liftedAxisPoint: lifted,
                                   restingAxisPoint: lifted - shift, side: side, lift: lift)
             if best.map({ depth < $0.depth }) ?? true { best = (hit, depth) }
         }
         return best?.hit
+    }
+
+    /// Where the ray first meets the knockout's own mesh, in the ray's parameter units, which
+    /// compare across knockouts because each test transforms the same ray.
+    private func surfaceDepth(of knockout: ViewportKnockout, model: simd_double4x4, along ray: ViewportRay) -> Double? {
+        guard abs(model.determinant) > 1e-12, let surface = surface(for: knockout.meshID) else { return nil }
+        let inverse = model.inverse
+        let origin = inverse * SIMD4(ray.origin, 1)
+        let direction = inverse * SIMD4(ray.direction, 0)
+        let local = ViewportRay(origin: SIMD3(origin.x, origin.y, origin.z),
+                                direction: SIMD3(direction.x, direction.y, direction.z))
+        return surface.hit(along: local)?.distance
+    }
+
+    private func surface(for meshID: UInt32) -> ViewportSurfaceIndex? {
+        if let cached = surfaces[meshID] { return cached }
+        let index = set?.meshes[meshID].flatMap { ViewportSurfaceIndex(mesh: $0) }
+        surfaces[meshID] = .some(index)
+        return index
+    }
+
+    /// The world direction across a knockout that a diameter drag follows: the view's right
+    /// vector laid into the cross section, or its up vector when the axis runs left to right.
+    private static func radialDirection(across axis: SIMD3<Double>, camera: ViewportCamera) -> SIMD3<Double>? {
+        func flat(_ vector: SIMD3<Double>) -> SIMD3<Double>? {
+            let flat = vector - axis * simd_dot(vector, axis)
+            return simd_length(flat) > 0.2 ? simd_normalize(flat) : nil
+        }
+        return flat(camera.right) ?? flat(camera.screenUp)
+    }
+
+    /// +1 when the pointer lies on the side of the axis that `direction` points to on screen,
+    /// -1 on the other side. Measured on screen, so it holds however the axis itself is turned.
+    private static func side(of point: CGPoint, from axisPoint: SIMD3<Double>, toward direction: SIMD3<Double>?,
+                             reach: Double, transform: ViewportTransform) -> Double {
+        guard let direction, let center = transform.project(axisPoint),
+              let tip = transform.project(axisPoint + direction * max(reach, 1e-6)) else { return 1 }
+        let screen = SIMD2(tip.x - center.x, tip.y - center.y)
+        let offset = SIMD2(point.x - center.x, point.y - center.y)
+        return simd_dot(screen, offset) >= 0 ? 1 : -1
     }
 
     /// A drag handle that takes hold of a lifted knockout and edits the same property as `handle`.
@@ -242,12 +305,7 @@ final class KnockoutDisplay {
         switch handle {
         case .diameter(let diameter):
             guard hit.knockout.followsDiameter, set?.draggedValueIsDiameter == true else { return nil }
-            let axis = hit.knockout.axis
-            func across(_ vector: SIMD3<Double>) -> SIMD3<Double>? {
-                let flat = vector - axis * simd_dot(vector, axis)
-                return simd_length(flat) > 0.2 ? simd_normalize(flat) : nil
-            }
-            guard let worldDirection = across(transform.camera.right) ?? across(transform.camera.screenUp) else {
+            guard let worldDirection = Self.radialDirection(across: hit.knockout.axis, camera: transform.camera) else {
                 return nil
             }
             let world = hit.knockout.world
@@ -273,10 +331,9 @@ final class KnockoutDisplay {
     /// The world point to select when a knockout is clicked: its wall facing the pointer, back in
     /// the part, so a diameter handle opens on that side.
     func selectionPoint(for hit: KnockoutHit, transform: ViewportTransform) -> SIMD3<Double> {
-        let axis = hit.knockout.axis
-        var right = transform.camera.right - axis * simd_dot(transform.camera.right, axis)
-        right = simd_length(right) > 1e-6 ? simd_normalize(right) : SIMD3(1, 0, 0)
-        return hit.restingAxisPoint + right * hit.side * hit.knockout.radius
+        let across = Self.radialDirection(across: hit.knockout.axis, camera: transform.camera)
+            ?? Self.basis(perpendicularTo: hit.knockout.axis).0
+        return hit.restingAxisPoint + across * hit.side * hit.knockout.radius
     }
 
     // MARK: - Frame

@@ -319,9 +319,6 @@ public final class ViewportView: MTKView {
         renderer.uploadGhost(nil)
         if !hasAutoFramed { frameAll() }
         isSceneStale = false
-        // Any accepted scene proves the source the punch was waiting on.
-        if let event = knockouts.release(proved: true) { didKnockout(event) }
-        updateKnockoutLink()
         needsDisplay = true
         onComparisonChange?()
         onOverlayGeometryChange?()
@@ -521,6 +518,7 @@ public final class ViewportView: MTKView {
         knockouts.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let (generation, event) = knockouts.show(set)
         if let generation { renderer.uploadKnockouts(generation: generation, meshes: knockouts.meshes(of: generation)) }
+        renderer.retainKnockouts(knockouts.liveGenerations)
         if let event { didKnockout(event) }
         if handleDragState != nil, set == nil { cancelHandleDrag() }
         updateKnockoutLink()
@@ -529,9 +527,11 @@ public final class ViewportView: MTKView {
     }
 
     /// Punches the affected knockouts into the part after an edit was written, holding the
-    /// written value's shape until the evaluation that proves it arrives.
-    public func pressKnockouts(value: Double?) {
-        guard knockouts.press(value: value) else { return }
+    /// written value's shape until `releaseKnockouts` reports how its evaluation ended. Returns
+    /// whether any knockout was pressed.
+    @discardableResult
+    public func pressKnockouts(value: Double?) -> Bool {
+        guard knockouts.press(value: value) else { return false }
         knockoutDimTask?.cancel()
         // A slow evaluation still dims: wake once to apply it if the proof has not come.
         knockoutDimTask = Task { @MainActor [weak self] in
@@ -541,9 +541,12 @@ public final class ViewportView: MTKView {
         }
         updateKnockoutLink()
         needsDisplay = true
+        return true
     }
 
-    /// The pressed edit's evaluation ended without a scene: lift the knockouts unproven.
+    /// The pressed edit's evaluation ended. `proved` when its own result was accepted, so the
+    /// knockouts rise out of the new holes; otherwise, such as after a failure or an undo that
+    /// replaced the edit first, they lift unproven.
     public func releaseKnockouts(proved: Bool) {
         guard let event = knockouts.release(proved: proved) else { return }
         knockoutDimTask?.cancel()
