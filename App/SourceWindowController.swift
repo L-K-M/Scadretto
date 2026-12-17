@@ -509,7 +509,9 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let markers = expanded ? relationship.markers : [relationship.selected]
         let nodes: [ConstellationOverlay.Node] = markers.compactMap { marker in
             guard let anchor = marker.point else { return nil }
-            let point = transform.project(anchor + marker.travel * delta)
+            // A cutter lifted out as a knockout is drawn in the air, so its ray ends there.
+            let lift = viewport.knockoutLift(for: marker.id) ?? .zero
+            let point = transform.project(anchor + marker.travel * delta + lift)
             let visible = point.flatMap { value in
                 (0...1).contains(value.z) && value.x.isFinite && value.y.isFinite
                     ? CGPoint(x: rect.minX + value.x, y: rect.minY + value.y) : nil
