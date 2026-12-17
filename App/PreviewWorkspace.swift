@@ -37,9 +37,13 @@ final class PreviewWorkspace {
     private let viewportError: String?
     private var hasGeometry = false
     private var renderedStatus: String?
-    private var ghostIDs: [UInt32] = []
+    private var ghostIDs: [UInt32]? = []
     private var selectionGhostIDs: [UInt32] = []
     private var hoverGhostID: UInt32?
+    /// Operands drawn as knockouts, which the ghost leaves out.
+    private var knockoutIDs: Set<UInt32> = []
+    /// Escape in the model with knockouts up: clear the selection.
+    var onDismissSelection: (() -> Void)?
     private var pendingComparison: PendingComparison?
     private(set) var ghostOmitted = 0
     private var candidateHit: SIMD3<Double>?
@@ -146,6 +150,19 @@ final class PreviewWorkspace {
         }
         viewport?.onEditPreview = { [weak sidebar = self.sidebar] value in sidebar?.inspector.showPreview(value) }
         viewport?.onComparisonChange = { [weak self] in self?.updateComparisonButton() }
+        viewport?.onKnockoutEvent = { event in
+            KnockoutSounds.shared.play(event)
+            if case .lifted(let count) = event {
+                Announcements.post("\(count) \(count == 1 ? "knockout" : "knockouts") lifted", priority: .low)
+            }
+        }
+        viewport?.onKnockoutSelection = { [weak self] id, point in
+            self?.candidateHit = nil
+            self?.sidebar.showCandidates([])
+            self?.sidebar.selectOccurrence(id)
+            self?.onSelection?(id, point)
+        }
+        viewport?.onDismissSelection = { [weak self] in self?.onDismissSelection?() }
         if TimingLog.isEnabled {
             viewport?.onFramePresented = { [weak self] scene, time in self?.logFrame(scene: scene, at: time) }
         }
@@ -265,10 +282,12 @@ final class PreviewWorkspace {
             }
         case .cancelled:
             discardPendingComparison()
+            viewport?.releaseKnockouts(proved: false)
             setPending("Preview canceled")
             announce(.canceled, "Preview canceled")
         case .failure(let reason):
             discardPendingComparison()
+            viewport?.releaseKnockouts(proved: false)
             setPending(reason)
             announce(.failed(reason), status.stringValue, priority: .high)
         case .outcome(let outcome, let geometry):
@@ -301,6 +320,7 @@ final class PreviewWorkspace {
                 } ?? "This evaluation has no solid geometry.")
                 announce(.ready, label)
             case .modelError, .unsupportedDimension:
+                viewport?.releaseKnockouts(proved: false)
                 self.result = nil
                 self.geometry = nil
                 renderedStatus = nil
@@ -381,6 +401,17 @@ final class PreviewWorkspace {
         updateGhost()
     }
 
+    /// Lifts a set of knockouts, or seats the current ones with nil. Operands shown as
+    /// knockouts drop out of the ghost.
+    func showKnockouts(_ set: ViewportKnockoutSet?) {
+        let ids = Set(set?.knockouts.map(\.id) ?? [])
+        viewport?.setKnockouts(set)
+        guard ids != knockoutIDs else { return }
+        knockoutIDs = ids
+        ghostIDs = nil
+        updateGhost()
+    }
+
     func previewRelatedOccurrence(_ id: UInt32?) {
         guard hoverGhostID != id else { return }
         hoverGhostID = id
@@ -391,7 +422,7 @@ final class PreviewWorkspace {
         let ids = hoverGhostID.map { [$0] } ?? selectionGhostIDs
         guard ghostIDs != ids else { return }
         ghostIDs = ids
-        let ghost = geometry?.ghost(for: ids)
+        let ghost = geometry?.ghost(for: ids, excluding: knockoutIDs)
         // The inspector's count describes the whole edit scope, even during a hover.
         if hoverGhostID == nil { ghostOmitted = ghost?.omitted ?? 0 }
         viewport?.showGhost(ghost?.mesh)

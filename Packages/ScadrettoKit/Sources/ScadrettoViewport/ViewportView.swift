@@ -30,6 +30,9 @@ public enum ViewportShader {
     public static let edgeFragment = "scadrettoEdgeFragment"
     public static let lineVertex = "scadrettoLineVertex"
     public static let lineFragment = "scadrettoLineFragment"
+    public static let knockoutVertex = "scadrettoKnockoutVertex"
+    public static let knockoutFragment = "scadrettoKnockoutFragment"
+    public static let shadowFragment = "scadrettoShadowFragment"
 }
 
 /// A native `MTKView` showing one accepted evaluation mesh with orbit, pan and
@@ -159,6 +162,21 @@ public final class ViewportView: MTKView {
     private var navigationMotion = ViewportMotion.zero
     private var navigationLink: CADisplayLink?
     private var lastNavigationTime: CFTimeInterval?
+    private let knockouts = KnockoutDisplay()
+    private var knockoutLink: CADisplayLink?
+    private var lastKnockoutTime: CFTimeInterval?
+    private var pressedKnockout: KnockoutHit?
+    private var knockoutDimTask: Task<Void, Never>?
+    private var hoverArea: NSTrackingArea?
+    /// A slow evaluation dims the part even while the punch holds, after this long.
+    private static let pressedDimDelay: CFTimeInterval = 0.4
+
+    /// Knockout moments, for the app's sound and haptics.
+    public var onKnockoutEvent: ((ViewportKnockoutEvent) -> Void)?
+    /// A click on a knockout: the executed instance and its wall back in the part.
+    public var onKnockoutSelection: ((UInt32, SIMD3<Double>) -> Void)?
+    /// Escape with nothing else to cancel: the app clears the selection and the knockouts seat.
+    public var onDismissSelection: (() -> Void)?
 
     public var onSelection: ((PresentedFrame, CGPoint) -> Void)?
     public var onPresentationChange: (() -> Void)?
@@ -205,8 +223,13 @@ public final class ViewportView: MTKView {
     public init(device: MTLDevice, library: MTLLibrary, frame: CGRect = .zero) throws {
         renderer = try ViewportRenderer(device: device, library: library)
         super.init(frame: frame, device: device)
+        #if DEBUG
+        if renderer.capture != nil { framebufferOnly = false }
+        #endif
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
+        // Thin rims, plumb lines and the faceted edges of small holes need multisampling.
+        sampleCount = ViewportRenderer.sampleCount
         clearColor = MTLClearColor(red: 0.15, green: 0.16, blue: 0.19, alpha: 1)
         isPaused = true
         enableSetNeedsDisplay = true
@@ -261,6 +284,9 @@ public final class ViewportView: MTKView {
         navigationLink?.invalidate()
         navigationLink = nil
         updateNavigationLink()
+        knockoutLink?.invalidate()
+        knockoutLink = nil
+        updateKnockoutLink()
         guard let window else { return }
         occlusionObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
@@ -293,6 +319,9 @@ public final class ViewportView: MTKView {
         renderer.uploadGhost(nil)
         if !hasAutoFramed { frameAll() }
         isSceneStale = false
+        // Any accepted scene proves the source the punch was waiting on.
+        if let event = knockouts.release(proved: true) { didKnockout(event) }
+        updateKnockoutLink()
         needsDisplay = true
         onComparisonChange?()
         onOverlayGeometryChange?()
@@ -483,6 +512,140 @@ public final class ViewportView: MTKView {
         needsDisplay = true
     }
 
+    // MARK: - Knockouts
+
+    /// Lifts the subtracted operands of a selection out of the part, or seats them with nil. A
+    /// set with the same key as the current one continues: knockouts already in the air stay
+    /// there and draw the new geometry, as when the proven result of an edit arrives.
+    public func setKnockouts(_ set: ViewportKnockoutSet?) {
+        knockouts.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let (generation, event) = knockouts.show(set)
+        if let generation { renderer.uploadKnockouts(generation: generation, meshes: knockouts.meshes(of: generation)) }
+        if let event { didKnockout(event) }
+        if handleDragState != nil, set == nil { cancelHandleDrag() }
+        updateKnockoutLink()
+        needsDisplay = true
+        onOverlayGeometryChange?()
+    }
+
+    /// Punches the affected knockouts into the part after an edit was written, holding the
+    /// written value's shape until the evaluation that proves it arrives.
+    public func pressKnockouts(value: Double?) {
+        guard knockouts.press(value: value) else { return }
+        knockoutDimTask?.cancel()
+        // A slow evaluation still dims: wake once to apply it if the proof has not come.
+        knockoutDimTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(Self.pressedDimDelay * 1000) + 20))
+            guard !Task.isCancelled else { return }
+            self?.needsDisplay = true
+        }
+        updateKnockoutLink()
+        needsDisplay = true
+    }
+
+    /// The pressed edit's evaluation ended without a scene: lift the knockouts unproven.
+    public func releaseKnockouts(proved: Bool) {
+        guard let event = knockouts.release(proved: proved) else { return }
+        knockoutDimTask?.cancel()
+        didKnockout(event)
+        updateKnockoutLink()
+        needsDisplay = true
+    }
+
+    /// Whether knockouts are on screen.
+    public var showsKnockouts: Bool { knockouts.count > 0 }
+
+    /// Where a lifted knockout currently draws an instance, as a world offset from the part, so
+    /// overlays that point at instances can follow it into the air.
+    public func knockoutOffset(for instance: UInt32) -> SIMD3<Double>? {
+        knockouts.displayOffset(for: instance, value: handleDragState?.value, sceneRadius: upload.sceneRadius)
+    }
+
+    /// The knockouts stand in for the handle when one of them can be grabbed for it.
+    private var knockoutsOwnHandle: Bool {
+        guard let editHandle, let set = knockouts.set, knockouts.count > 0 else { return false }
+        switch editHandle {
+        case .diameter:
+            return set.draggedValueIsDiameter && set.knockouts.contains { $0.role == .affected && $0.followsDiameter }
+        case .linear:
+            return set.knockouts.contains { $0.role == .affected && $0.isLead }
+        }
+    }
+
+    private func didKnockout(_ event: ViewportKnockoutEvent) {
+        if case .punched = event {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        }
+        onKnockoutEvent?(event)
+    }
+
+    /// Runs a display link while knockouts move.
+    private func updateKnockoutLink() {
+        if knockouts.isIdle || window == nil {
+            knockoutLink?.invalidate()
+            knockoutLink = nil
+            lastKnockoutTime = nil
+        } else if knockoutLink == nil {
+            let link = displayLink(target: self, selector: #selector(advanceKnockouts(_:)))
+            link.add(to: .main, forMode: .common)
+            knockoutLink = link
+            lastKnockoutTime = nil
+        }
+    }
+
+    @objc private func advanceKnockouts(_ link: CADisplayLink) {
+        let time = link.targetTimestamp
+        let seconds = lastKnockoutTime.map { time - $0 } ?? link.duration
+        lastKnockoutTime = time
+        for event in knockouts.advance(seconds: seconds) { didKnockout(event) }
+        renderer.retainKnockouts(knockouts.liveGenerations)
+        needsDisplay = true
+        onOverlayGeometryChange?()
+        if knockouts.isIdle { updateKnockoutLink() }
+    }
+
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow,
+                                                         .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    public override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        guard handleDragState == nil, !activeButton else { return }
+        let hit = presentationIsCurrent ? presentedFrame.flatMap { frame in
+            knockouts.hit(at: viewPoint(for: event), transform: frame.transform, sceneRadius: upload.sceneRadius,
+                          value: nil)
+        } : nil
+        if knockouts.hovered != hit?.index {
+            knockouts.hovered = hit?.index
+            needsDisplay = true
+        }
+        guard let hit else {
+            NSCursor.arrow.set()
+            return
+        }
+        let grabbable = presentedFrame?.editHandle.flatMap {
+            knockouts.handle($0, grabbing: hit, transform: presentedFrame!.transform)
+        }
+        switch grabbable {
+        case .diameter: NSCursor.resizeLeftRight.set()
+        case .linear: NSCursor.openHand.set()
+        case nil: NSCursor.pointingHand.set()
+        }
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        guard knockouts.hovered != nil else { return }
+        knockouts.hovered = nil
+        NSCursor.arrow.set()
+        needsDisplay = true
+    }
+
     private func showHandle(_ handle: ViewportEditHandle?) {
         if editHandle?.id != handle?.id {
             cancelHandleDrag()
@@ -579,8 +742,24 @@ public final class ViewportView: MTKView {
             return
         }
         window?.makeFirstResponder(self)
-        guard presentationIsCurrent, let frame = pressedFrame, let handle = frame.editHandle,
-              let point = mouseDownPoint, handle.contains(point, in: frame.transform),
+        pressedKnockout = nil
+        guard presentationIsCurrent, let frame = pressedFrame, let point = mouseDownPoint else { return }
+        if let hit = knockouts.hit(at: point, transform: frame.transform, sceneRadius: upload.sceneRadius,
+                                   value: nil) {
+            pressedKnockout = hit
+            // A lifted knockout is the handle: take hold of it wherever it was grabbed.
+            if let handle = frame.editHandle, let grip = knockouts.handle(handle, grabbing: hit, transform: frame.transform),
+               let start = grip.coordinate(at: point, in: frame.transform) {
+                handleDragState = HandleDrag(frame: frame, handle: grip, startCoordinate: start)
+                knockouts.active = hit.index
+                NSCursor.closedHand.set()
+                updateCaliper(for: grip, in: frame.transform, value: nil)
+                onOverlayGeometryChange?()
+            }
+            return
+        }
+        // The grip at the part still works under lifted knockouts, as it does without them.
+        guard let handle = frame.editHandle, handle.contains(point, in: frame.transform),
               let start = handle.coordinate(at: point, in: frame.transform) else { return }
         handleDragState = HandleDrag(frame: frame, handle: handle, startCoordinate: start)
         updateCaliper(for: handle, in: frame.transform, value: nil)
@@ -626,6 +805,8 @@ public final class ViewportView: MTKView {
                 let reading = caliper.reading
                 cancelHandleDrag()
                 if onEditCommit?(current.sceneID, drag.handle.id, value) == true, var reading {
+                    // A lifted knockout shows the change; the caliper plate would cover it.
+                    guard !knockoutsOwnHandle else { return finishPress() }
                     reading.recorded = true
                     caliper.reading = reading
                     receiptTask = Task { [weak self] in
@@ -638,9 +819,21 @@ public final class ViewportView: MTKView {
                 cancelHandleDrag()
             }
         } else if activeButton, dragDistance(event) < Self.dragThreshold, let frame = pressedFrame,
-                  frame.sequence == presentedFrame?.sequence {
-            onSelection?(frame, viewPoint(for: event))
+                  let current = presentedFrame, frame.sceneID == current.sceneID, frame.mapping == current.mapping,
+                  frame.transform.camera == current.transform.camera {
+            // The same scene under the same camera mapping: knockout motion and hover redraw the
+            // view between press and release without changing what the click lands on.
+            if let hit = pressedKnockout {
+                onKnockoutSelection?(hit.knockout.id, knockouts.selectionPoint(for: hit, transform: frame.transform))
+            } else {
+                onSelection?(frame, viewPoint(for: event))
+            }
         }
+        finishPress()
+    }
+
+    private func finishPress() {
+        pressedKnockout = nil
         pressedFrame = nil
         mouseDownPoint = nil
         lastDragPoint = nil
@@ -675,6 +868,10 @@ public final class ViewportView: MTKView {
                 dismissComparison()
                 return
             }
+            if knockouts.set?.knockouts.contains(where: { $0.role == .affected }) == true {
+                onDismissSelection?()
+                return
+            }
         }
         if event.keyCode == kVK_Space, canCompare, event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
             if !event.isARepeat { beginTemporaryComparison() }
@@ -702,6 +899,7 @@ public final class ViewportView: MTKView {
     private func cancelHandleDrag() {
         guard handleDragState != nil else { return }
         handleDragState = nil
+        knockouts.active = nil
         clearCaliper()
         pressedFrame = nil
         mouseDownPoint = nil
@@ -888,7 +1086,7 @@ extension ViewportView: MTKViewDelegate {
         }
         let handle = isSceneStale ? nil : editHandle
         let overlay: [ViewportVertex]
-        switch isComparing ? nil : handle {
+        switch isComparing || knockoutsOwnHandle ? nil : handle {
         case .diameter(let radial):
             overlay = diameterOverlay(handle: radial, guides: diameterGuides,
                                       diameter: handleDragState?.value ?? radial.diameter, transform: transform)
@@ -916,15 +1114,21 @@ extension ViewportView: MTKViewDelegate {
                 Task { @MainActor in self?.onFramePresented?(scene, time) }
             }
         }
+        let knockoutFrame = isComparing || knockouts.isEmpty ? nil : knockouts.frame(
+            transform: transform, sceneRadius: upload.sceneRadius, value: handleDragState?.value,
+            increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+        // The punch already says the part is being remade; dim it only if that takes a while.
+        let pressHolds = knockouts.pressStarted.map { CACurrentMediaTime() - $0 < Self.pressedDimDelay } ?? false
         renderer.draw(
             in: descriptor,
             drawable: drawable,
             transform: transform,
             showsEdges: showsEdges,
             showsAxes: showsAxes,
-            stale: isSceneStale,
+            stale: isSceneStale && !pressHolds,
             overlay: overlay,
-            cut: cut
+            cut: cut,
+            knockouts: knockoutFrame
         )
     }
 }
@@ -940,6 +1144,23 @@ struct ViewportUniforms {
     var padding = SIMD3<Float>.zero
 }
 
+/// Uniform block for one knockout draw, shared with `KnockoutUniforms` in
+/// `App/ScadrettoShaders.metal`.
+struct KnockoutUniforms {
+    var viewProjection: simd_float4x4
+    var model: simd_float4x4
+    /// Inverse transpose of the model's upper 3x3, for normals under the radial scale.
+    var normalMatrix: simd_float4x4
+    var tint: simd_float4
+    var lightDirection: simd_float4
+    var eye: simd_float4
+    var forward: simd_float4
+    var emphasis: Float
+    var opacity: Float
+    var staleDim: Float
+    var padding: Float = 0
+}
+
 /// Metal state and draw calls for `ViewportView`. Created once per view;
 /// every call site is on the main actor.
 @MainActor
@@ -952,8 +1173,12 @@ final class ViewportRenderer {
     private struct MeshBuffers {
         let vertices: MTLBuffer
         let indices: MTLBuffer
+        let faceNormals: MTLBuffer
         let count: Int
     }
+
+    /// Every Apple GPU supports 4x multisampling, resolved by `MTKView` into the drawable.
+    static let sampleCount = 4
 
     private let device: MTLDevice
     private let queue: MTLCommandQueue
@@ -961,8 +1186,20 @@ final class ViewportRenderer {
     private let ghostPipeline: MTLRenderPipelineState
     private let edgePipeline: MTLRenderPipelineState
     private let linePipeline: MTLRenderPipelineState
+    private let knockoutPipeline: MTLRenderPipelineState
+    private let knockoutDepthPipeline: MTLRenderPipelineState
+    private let shadowPipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
     private let overlayDepthState: MTLDepthStencilState
+    /// Knockout depth prepass: nearest surface only, so the glass shows one clean layer.
+    private let knockoutPrepassDepthState: MTLDepthStencilState
+    /// Depth tested without writing: knockout color, shadows and rims hide behind the part.
+    private let testedOverlayDepthState: MTLDepthStencilState
+    /// Local operand meshes by knockout generation, then mesh ID.
+    private var knockoutBuffers: [Int: [UInt32: MeshBuffers]] = [:]
+    #if DEBUG
+    let capture = ViewportFrameCapture.fromEnvironment()
+    #endif
     private var mesh: MeshBuffers?
     private var previousMesh: MeshBuffers?
     private var ghost: MeshBuffers?
@@ -993,6 +1230,7 @@ final class ViewportRenderer {
             descriptor.vertexDescriptor = vertexDescriptor
             descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
             descriptor.depthAttachmentPixelFormat = .depth32Float
+            descriptor.rasterSampleCount = Self.sampleCount
             shadedPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
 
             let blend = descriptor.colorAttachments[0]!
@@ -1008,6 +1246,17 @@ final class ViewportRenderer {
             descriptor.vertexFunction = try function(ViewportShader.lineVertex)
             descriptor.fragmentFunction = try function(ViewportShader.lineFragment)
             linePipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+
+            blend.isBlendingEnabled = true
+            descriptor.fragmentFunction = try function(ViewportShader.shadowFragment)
+            shadowPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+
+            descriptor.vertexFunction = try function(ViewportShader.knockoutVertex)
+            descriptor.fragmentFunction = try function(ViewportShader.knockoutFragment)
+            knockoutPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+            blend.isBlendingEnabled = false
+            blend.writeMask = []
+            knockoutDepthPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         } catch let error as ViewportError {
             throw error
         } catch {
@@ -1019,13 +1268,19 @@ final class ViewportRenderer {
         depth.isDepthWriteEnabled = true
         let overlayDepth = MTLDepthStencilDescriptor()
         overlayDepth.depthCompareFunction = .always
+        let testedDepth = MTLDepthStencilDescriptor()
+        testedDepth.depthCompareFunction = .lessEqual
+        testedDepth.isDepthWriteEnabled = false
         guard let depthState = device.makeDepthStencilState(descriptor: depth),
               let overlayDepthState = device.makeDepthStencilState(descriptor: overlayDepth),
+              let testedOverlayDepthState = device.makeDepthStencilState(descriptor: testedDepth),
               let queue = device.makeCommandQueue() else {
             throw ViewportError.renderStateUnavailable("depth stencil state or command queue")
         }
         self.depthState = depthState
         self.overlayDepthState = overlayDepthState
+        knockoutPrepassDepthState = depthState
+        self.testedOverlayDepthState = testedOverlayDepthState
         self.queue = queue
     }
 
@@ -1049,6 +1304,21 @@ final class ViewportRenderer {
         previousMesh = nil
     }
 
+    /// Uploads the local operand meshes of one knockout generation. Mesh IDs are only unique
+    /// within one scene, so buffers stay keyed by the generation that brought them.
+    func uploadKnockouts(generation: Int, meshes: [UInt32: ViewportMesh]) {
+        var buffers: [UInt32: MeshBuffers] = [:]
+        for (id, mesh) in meshes {
+            buffers[id] = makeBuffers(ViewportMeshUpload(mesh: mesh, renderOrigin: .zero))
+        }
+        knockoutBuffers[generation] = buffers
+    }
+
+    /// Releases generations no knockout draws any more.
+    func retainKnockouts(_ generations: Set<Int>) {
+        knockoutBuffers = knockoutBuffers.filter { generations.contains($0.key) }
+    }
+
     private func makeBuffers(_ upload: ViewportMeshUpload) -> MeshBuffers? {
         guard !upload.vertexData.isEmpty, !upload.indices.isEmpty,
               let vertices = upload.vertexData.withUnsafeBytes({ bytes in
@@ -1056,15 +1326,18 @@ final class ViewportRenderer {
               }),
               let indices = upload.indices.withUnsafeBytes({ bytes in
                   bytes.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: bytes.count, options: .storageModeShared) }
+              }),
+              let faceNormals = upload.faceNormals.withUnsafeBytes({ bytes in
+                  bytes.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: bytes.count, options: .storageModeShared) }
               }) else {
             return nil
         }
-        return MeshBuffers(vertices: vertices, indices: indices, count: upload.indices.count)
+        return MeshBuffers(vertices: vertices, indices: indices, faceNormals: faceNormals, count: upload.indices.count)
     }
 
     func draw(in descriptor: MTLRenderPassDescriptor, drawable: CAMetalDrawable,
               transform: ViewportTransform, showsEdges: Bool, showsAxes: Bool, stale: Bool,
-              overlay: [ViewportVertex], cut: Cut?) {
+              overlay: [ViewportVertex], cut: Cut?, knockouts: KnockoutFrame? = nil) {
         guard let commands = queue.makeCommandBuffer(),
               let encoder = commands.makeRenderCommandEncoder(descriptor: descriptor) else { return }
 
@@ -1086,6 +1359,7 @@ final class ViewportRenderer {
             encoder.setDepthBias(showsEdges ? 1 : 0, slopeScale: showsEdges ? 1 : 0, clamp: 0)
             encoder.setRenderPipelineState(shadedPipeline)
             encoder.setVertexBuffer(buffers.vertices, offset: 0, index: 0)
+            encoder.setFragmentBuffer(buffers.faceNormals, offset: 0, index: 2)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
             encoder.drawIndexedPrimitives(
@@ -1138,10 +1412,15 @@ final class ViewportRenderer {
             encoder.setDepthStencilState(overlayDepthState)
             encoder.setRenderPipelineState(ghostPipeline)
             encoder.setVertexBuffer(ghost.vertices, offset: 0, index: 0)
+            encoder.setFragmentBuffer(ghost.faceNormals, offset: 0, index: 2)
             encoder.setVertexBytes(&translucent, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
             encoder.setFragmentBytes(&translucent, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: ghost.count, indexType: .uint32,
                                           indexBuffer: ghost.indices, indexBufferOffset: 0)
+        }
+
+        if cut == nil, let knockouts, !knockouts.isEmpty {
+            drawKnockouts(knockouts, encoder: encoder, transform: transform, uniforms: uniforms, dim: dim)
         }
 
         if !overlay.isEmpty, let buffer = overlay.withUnsafeBytes({ bytes in
@@ -1156,7 +1435,75 @@ final class ViewportRenderer {
         }
 
         encoder.endEncoding()
+        #if DEBUG
+        capture?.encode(into: commands, texture: drawable.texture)
+        #endif
         commands.present(drawable)
         commands.commit()
+    }
+
+    private static func normalMatrix(_ model: simd_float4x4) -> simd_float4x4 {
+        let linear = simd_float3x3(SIMD3(model.columns.0.x, model.columns.0.y, model.columns.0.z),
+                                   SIMD3(model.columns.1.x, model.columns.1.y, model.columns.1.z),
+                                   SIMD3(model.columns.2.x, model.columns.2.y, model.columns.2.z))
+        let normal = abs(linear.determinant) > 1e-12 ? linear.inverse.transpose : linear
+        return simd_float4x4(columns: (SIMD4(normal.columns.0, 0), SIMD4(normal.columns.1, 0),
+                                       SIMD4(normal.columns.2, 0), SIMD4(0, 0, 0, 1)))
+    }
+
+    /// Shadows first, then each knockout as one clean glass layer (a depth prepass, then color on
+    /// the nearest surface), then rims and plumb lines. All of it is depth tested against the
+    /// part, so a pressed knockout disappears into the material it cuts.
+    private func drawKnockouts(_ frame: KnockoutFrame, encoder: MTLRenderCommandEncoder,
+                               transform: ViewportTransform, uniforms: ViewportUniforms, dim: Float) {
+        var uniforms = uniforms
+        encoder.setDepthBias(0, slopeScale: 0, clamp: 0)
+        func vertices(_ data: [ViewportVertex]) -> MTLBuffer? {
+            data.withUnsafeBytes { bytes in
+                bytes.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: bytes.count, options: .storageModeShared) }
+            }
+        }
+
+        if !frame.shadows.isEmpty, let buffer = vertices(frame.shadows) {
+            encoder.setDepthStencilState(testedOverlayDepthState)
+            encoder.setRenderPipelineState(shadowPipeline)
+            encoder.setVertexBuffer(buffer, offset: 0, index: 0)
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: frame.shadows.count)
+        }
+
+        let eye = transform.camera.eye - transform.renderOrigin
+        let forward = simd_normalize(transform.camera.forward)
+        for draw in frame.draws {
+            guard let buffers = knockoutBuffers[draw.generation]?[draw.meshID] else { continue }
+            var knockout = KnockoutUniforms(
+                viewProjection: transform.gpuViewProjection, model: draw.model,
+                normalMatrix: Self.normalMatrix(draw.model), tint: draw.tint,
+                lightDirection: uniforms.lightDirection,
+                eye: SIMD4(Float(eye.x), Float(eye.y), Float(eye.z), transform.isOrthographic ? 0 : 1),
+                forward: SIMD4(Float(forward.x), Float(forward.y), Float(forward.z), 0),
+                emphasis: draw.emphasis, opacity: draw.opacity, staleDim: dim)
+            encoder.setVertexBuffer(buffers.vertices, offset: 0, index: 0)
+            encoder.setFragmentBuffer(buffers.faceNormals, offset: 0, index: 2)
+            encoder.setVertexBytes(&knockout, length: MemoryLayout<KnockoutUniforms>.stride, index: 1)
+            encoder.setFragmentBytes(&knockout, length: MemoryLayout<KnockoutUniforms>.stride, index: 1)
+            for (pipeline, depth) in [(knockoutDepthPipeline, knockoutPrepassDepthState),
+                                      (knockoutPipeline, testedOverlayDepthState)] {
+                encoder.setRenderPipelineState(pipeline)
+                encoder.setDepthStencilState(depth)
+                encoder.drawIndexedPrimitives(type: .triangle, indexCount: buffers.count, indexType: .uint32,
+                                              indexBuffer: buffers.indices, indexBufferOffset: 0)
+            }
+        }
+
+        if !frame.lines.isEmpty, let buffer = vertices(frame.lines) {
+            encoder.setDepthStencilState(testedOverlayDepthState)
+            encoder.setRenderPipelineState(linePipeline)
+            encoder.setVertexBuffer(buffer, offset: 0, index: 0)
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
+            encoder.drawPrimitives(type: .line, vertexStart: 0, vertexCount: frame.lines.count)
+        }
     }
 }

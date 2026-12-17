@@ -237,6 +237,11 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             if let self, controller === editor { refreshInspector() }
         }
         workspace.onRetry = { [weak self] in self?.retryPreview(nil) }
+        workspace.onDismissSelection = { [weak self, weak controller] in
+            guard let self, let controller, controller === editor else { return }
+            workspace.sidebar.selectOccurrence(nil)
+            selectFeature(nil, at: nil)
+        }
         controller.onSyntaxReady = { [weak self, weak controller] in
             if let self, controller === editor { refreshInspector() }
         }
@@ -670,6 +675,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             featureSelection = nil
             workspace.sidebar.inspector.show(nil)
             workspace.viewport?.showDiameter(handle: nil, guides: [])
+            showIdleKnockouts(in: workspace)
             workspace.showGhost([])
             return
         }
@@ -689,7 +695,11 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     }
 
     private func refreshInspector(highlight: Bool = false) {
-        guard let controller = editor, var selection = featureSelection else { return }
+        guard let controller = editor else { return }
+        guard var selection = featureSelection else {
+            showIdleKnockouts(in: controller.previewWorkspace)
+            return
+        }
         let workspace = controller.previewWorkspace
         let inspector = workspace.sidebar.inspector
         guard let result = workspace.result, preview?.acceptsNavigation(from: result) == true,
@@ -738,6 +748,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             controller.clearConstellation()
             activeEdit = nil
             workspace.viewport?.showLinear(handle: nil, guides: [])
+            showIdleKnockouts(in: workspace)
             workspace.showGhost([instance.id])
             if !propertyChoices.isEmpty {
                 inspection.detail = "Choose a property to edit."
@@ -831,6 +842,12 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             } else {
                 controller.clearConstellation()
             }
+            let draggedValueIsDiameter = if case .diameter? = handle { true } else { false }
+            workspace.showKnockouts(workspace.geometry?.knockouts(
+                key: liftsAllKnockouts ? Self.allKnockoutsKey : "\(choice.id)@\(plan.span.bytes.lowerBound)",
+                affected: plan.affected, lead: selection.instanceID, rims: cutters, motions: moveGuides,
+                baseline: choice.value, draggedValueIsDiameter: draggedValueIsDiameter,
+                includeAll: liftsAllKnockouts))
             workspace.showGhost(plan.affected)
             inspection.writable = !isComposing
 
@@ -854,6 +871,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             }
             activeEdit = nil
             workspace.viewport?.showLinear(handle: nil, guides: [])
+            showIdleKnockouts(in: workspace)
             workspace.showGhost([selection.instanceID])
             inspection.detail = propertyMessage(for: error)
             if highlight, let span = choice.expression { reveal(file: span.fileID, span: span, in: result) }
@@ -902,6 +920,38 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             return geometry.moveHandle(shape: selection.instanceID, in: owner, axis: axis, value: 0)
                 .map(ViewportEditHandle.linear)
         }
+    }
+
+    private static let allKnockoutsKey = "all"
+    private static let liftsAllKnockoutsKey = "liftsAllKnockouts"
+
+    /// Lift All Knockouts: every cutter stays out of the part, selected or not.
+    private var liftsAllKnockouts: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.liftsAllKnockoutsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.liftsAllKnockoutsKey) }
+    }
+
+    /// Knockouts without an editable selection: all cutters with Lift All Knockouts, else none.
+    private func showIdleKnockouts(in workspace: PreviewWorkspace) {
+        guard liftsAllKnockouts, let result = workspace.result, preview?.acceptsNavigation(from: result) == true,
+              workspace.viewport?.presentedSceneID == result.requestID else {
+            if !liftsAllKnockouts || workspace.result == nil { workspace.showKnockouts(nil) }
+            return
+        }
+        workspace.showKnockouts(workspace.geometry?.knockouts(
+            key: Self.allKnockoutsKey, affected: [], lead: nil, rims: [], motions: [:], baseline: nil,
+            draggedValueIsDiameter: false, includeAll: true))
+    }
+
+    @IBAction func toggleLiftAllKnockouts(_ sender: Any?) {
+        liftsAllKnockouts.toggle()
+        // Rebuilding with the other key lifts or seats the cutters that are not selected.
+        if featureSelection != nil { refreshInspector() }
+        else if let workspace = keyEditor?.previewWorkspace { showIdleKnockouts(in: workspace) }
+    }
+
+    @IBAction func toggleKnockoutSounds(_ sender: Any?) {
+        KnockoutSounds.shared.isEnabled.toggle()
     }
 
     private func propertyMessage(for error: any Error) -> String {
@@ -968,6 +1018,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             }
             try commit([edit], label: active.label,
                        selection: NSRange(location: editedRange.location, length: newToken.utf16.count), in: controller)
+            // The knockouts punch the written value into the part and hold until it is proven.
+            workspace.viewport?.pressKnockouts(value: value)
             if let shown, let request = preview?.scheduledRequestID {
                 let before = shown.formatted(.number.precision(.significantDigits(1...12)).grouping(.never))
                 let after = value.formatted(.number.precision(.significantDigits(1...12)).grouping(.never))
@@ -1017,6 +1069,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             case #selector(toggleOrbitPan(_:)): menu.state = viewport.swapsOrbitAndPan ? .on : .off
             case #selector(setDragSnap(_:)): menu.state = (menu.representedObject as? Double) == viewport.dragSnapIncrement ? .on : .off
             case #selector(toggleConstellation(_:)): menu.state = keyEditor?.isConstellationPinned == true ? .on : .off
+            case #selector(toggleLiftAllKnockouts(_:)): menu.state = liftsAllKnockouts ? .on : .off
+            case #selector(toggleKnockoutSounds(_:)): menu.state = KnockoutSounds.shared.isEnabled ? .on : .off
             case #selector(toggleComparison(_:)):
                 menu.title = viewport.isComparisonPinned ? "Close Comparison Cut" : "Pin Comparison Cut"
             default: break

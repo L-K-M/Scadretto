@@ -44,6 +44,9 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ThreeDMouseController.shared.start()
+        #if DEBUG
+        DemoScript.startIfRequested()
+        #endif
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -157,6 +160,8 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         view.addItem(withTitle: "Show Axes", action: #selector(ScadrettoDocument.toggleAxes(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Swap Orbit and Pan", action: #selector(ScadrettoDocument.toggleOrbitPan(_:)),
                      keyEquivalent: "")
+        view.addItem(withTitle: "Knockout Sounds", action: #selector(ScadrettoDocument.toggleKnockoutSounds(_:)),
+                     keyEquivalent: "")
         let snap = addMenu("Drag Snap", to: view)
         for (title, step) in [("Off", 0.0), ("0.25 model units", 0.25), ("0.5 model units", 0.5), ("1 model unit", 1.0)] {
             snap.addItem(withTitle: title, action: #selector(ScadrettoDocument.setDragSnap(_:)),
@@ -177,6 +182,8 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
                       keyEquivalent: "l").keyEquivalentModifierMask = [.command, .shift]
         model.addItem(withTitle: "Pin Comparison Cut", action: #selector(ScadrettoDocument.toggleComparison(_:)),
                       keyEquivalent: "c").keyEquivalentModifierMask = [.command, .shift]
+        model.addItem(withTitle: "Lift All Knockouts", action: #selector(ScadrettoDocument.toggleLiftAllKnockouts(_:)),
+                      keyEquivalent: "k").keyEquivalentModifierMask = [.command, .shift]
         model.addItem(.separator())
         model.addItem(withTitle: "Show Worker Log…", action: #selector(ScadrettoDocument.showWorkerLog(_:)), keyEquivalent: "")
 
