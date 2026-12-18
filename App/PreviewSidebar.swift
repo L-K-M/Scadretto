@@ -226,12 +226,14 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
         // Before the outline is disabled, so a discarded draft can hand it the focus.
         if !isCurrent { inspector.disableEditing() }
         // Disabling the outline gives its keyboard focus to the window. The result hands it back
-        // unless the focus has moved on since.
+        // unless the focus has moved on or the inspector has been hidden since.
         if !isCurrent, let window, window.firstResponder === instanceOutline { outlineLostFocus = true }
         instanceOutline.isEnabled = isCurrent
         if isCurrent, outlineLostFocus {
             outlineLostFocus = false
-            if let window, window.firstResponder === window { window.makeFirstResponder(instanceOutline) }
+            if let window, window.firstResponder === window, !instanceOutline.isHiddenOrHasHiddenAncestor {
+                window.makeFirstResponder(instanceOutline)
+            }
         }
         consoleHeading.stringValue = !isCurrent && result != nil ? "Evaluation Console · Out of Date" : "Evaluation Console"
         diagnosticMenu.isEnabled = isCurrent && !(result?.diagnostics.isEmpty ?? true)
