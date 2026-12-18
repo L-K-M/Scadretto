@@ -1504,10 +1504,11 @@ final class ViewportRenderer {
             encoder.drawPrimitives(type: .line, vertexStart: 0, vertexCount: 6)
         }
 
-        // The grid is depth-tested, so the model occludes it. It is skipped
-        // during a comparison cut, where the two sides use different origins.
+        // The grid is depth-tested, so the model occludes it, but writes no depth, so it
+        // never hides lifted knockouts. It is skipped during a comparison cut, where the
+        // two sides use different origins.
         if showsGrid, cut == nil, let gridBuffer {
-            encoder.setDepthStencilState(depthState)
+            encoder.setDepthStencilState(testedOverlayDepthState)
             encoder.setDepthBias(0, slopeScale: 0, clamp: 0)
             encoder.setRenderPipelineState(linePipeline)
             encoder.setVertexBuffer(gridBuffer, offset: 0, index: 0)

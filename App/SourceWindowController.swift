@@ -1044,7 +1044,8 @@ private final class SourceTextView: NSTextView, SourceEditingActions {
     private var controller: SourceWindowController? { delegate as? SourceWindowController }
 
     /// Commands that act on the text, rather than on marked text the input system still owns.
-    private var acceptsCommands: Bool { isEditable && !hasMarkedText() && controller != nil }
+    /// A number scrub owns the text too: a command during the drag would join its undo group.
+    private var acceptsCommands: Bool { isEditable && !hasMarkedText() && controller != nil && scrub == nil }
 
     override func insertNewline(_ sender: Any?) {
         guard acceptsCommands, let controller else { return super.insertNewline(sender) }
