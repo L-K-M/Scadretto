@@ -182,6 +182,63 @@ final class ScadrettoUITests: XCTestCase {
 
     /// The worker log opens in its own scrollable, copyable window. A healthy worker writes
     /// nothing, since its messages travel in the result, and the window says so.
+    /// The source, inspector and console hide and show from the toolbar and the View menu, Find
+    /// shows a hidden source, full screen round-trips, and none of it touches the file's bytes.
+    @MainActor
+    func testPaneCommandsAndFullScreenKeepTheDocument() throws {
+        let app = launch()
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Workspace Panes.scad")
+        let original = Data("// Keep the original line endings\r\ncube(2);\r\n".utf8)
+        try original.write(to: url)
+        let editor = open(url, in: app)
+        let window = app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", "Workspace Panes")).firstMatch
+        waitForText("Preview ready", in: window.staticTexts["renderStatus"], timeout: 15)
+        let viewport = window.descendants(matching: .any)["viewport"].firstMatch
+        let toolbar = window.toolbars.firstMatch
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 5))
+
+        let source = toolbar.buttons["Source"]
+        XCTAssertTrue(source.isHittable, app.debugDescription)
+        source.click()
+        XCTAssertFalse(editor.isHittable, "The toolbar's Source button must hide the source")
+        XCTAssertTrue(viewport.isHittable)
+        app.menuBars.menuBarItems["View"].click()
+        XCTAssertTrue(app.menuBars.menuItems["Show Source"].exists, "The View menu must offer to show the source")
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey("f", modifierFlags: .command)
+        XCTAssertTrue(editor.isHittable, "Find must show the hidden source")
+        app.typeKey(.escape, modifierFlags: [])
+
+        let outline = window.outlines["sceneOutline"]
+        XCTAssertTrue(outline.isHittable)
+        app.typeKey("2", modifierFlags: [.command, .option])
+        XCTAssertFalse(outline.isHittable, "Hide Inspector must hide the instance outline")
+        app.typeKey("2", modifierFlags: [.command, .option])
+        XCTAssertTrue(outline.isHittable)
+        let console = window.textViews["console"]
+        XCTAssertTrue(console.isHittable, "The console shows by default")
+        app.typeKey("3", modifierFlags: [.command, .option])
+        XCTAssertFalse(console.isHittable, "Hide Evaluation Console must hide the console")
+        app.typeKey("2", modifierFlags: [.command, .option])
+        app.typeKey("3", modifierFlags: [.command, .option])
+        XCTAssertTrue(console.isHittable, "Showing the console must show the inspector it sits in")
+        XCTAssertTrue(viewport.isHittable)
+
+        let normalFrame = window.frame
+        choose("Enter Full Screen", from: "View", in: app)
+        let entered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in window.frame != normalFrame }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 5), .completed)
+        // The menu bar can be hidden in a full-screen Space; the standard shortcut still works.
+        app.typeKey("f", modifierFlags: [.command, .control])
+        let exited = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in window.frame == normalFrame }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [exited], timeout: 5), .completed)
+        XCTAssertTrue(editor.isHittable)
+        app.typeKey("s", modifierFlags: .command)
+        waitForFile(url, toEqual: original, timeout: 5)
+    }
+
     @MainActor
     func testWorkerLogOpensInAWindow() throws {
         let app = launch()

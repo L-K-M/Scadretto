@@ -175,6 +175,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             for window in windows {
                 window.clearConstellation(keepingPin: keepConstellationPin)
                 window.previewWorkspace.update(phase)
+                // Evaluate Preview and Frame Model follow the phase without waiting for an event.
+                window.window?.toolbar?.validateVisibleItems()
             }
             refreshInspector()
             if case .outcome(let outcome, _) = phase { noteDependencies(of: outcome.result) }
@@ -284,7 +286,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         addWindowController(controller)
         attach(controller)
         controller.show(source.snapshot, selecting: reference?.selection ?? NSRange(location: 0, length: 0))
-        if let lastPhase { controller.previewWorkspace.update(lastPhase) }
+        if let lastPhase { controller.previewWorkspace.replay(lastPhase) }
         if let frame = reference?.window?.frame {
             controller.window?.setFrameTopLeftPoint(NSPoint(x: frame.minX + 40, y: frame.maxY - 40))
         }
@@ -1092,6 +1094,12 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         record(.changeRedone)
     }
 
+    /// Toolbar items that target the document, such as Frame Model and Evaluate Preview, follow
+    /// the same rules as their menu items.
+    @objc func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        validateUserInterfaceItem(item)
+    }
+
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         if let button = item as? NSButton {
             switch button.action {
@@ -1119,6 +1127,28 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         }
         if item.action == #selector(revealSelectedInstance(_:)) {
             return keyEditor?.previewWorkspace.sidebar.canRevealOccurrence == true
+        }
+        if item.action == #selector(frameModel(_:)) {
+            return keyEditor?.previewWorkspace.canFrameModel == true
+        }
+        if item.action == #selector(cancelPreview(_:)) {
+            // Canceling also stops watching included files, so it stays available after a result.
+            if case .cancelled = lastPhase { return false }
+            return preview != nil
+        }
+        if item.action == #selector(retryPreview(_:)) {
+            let retrying = switch lastPhase {
+            case .failure, .cancelled, .outcome(.modelError, _), .outcome(.unsupportedDimension, _): true
+            default: false
+            }
+            let title = retrying ? "Retry Preview" : "Evaluate Preview"
+            if let menu = item as? NSMenuItem { menu.title = title }
+            if let tool = item as? NSToolbarItem { tool.toolTip = title }
+            if case .evaluating = lastPhase { return false }
+            return preview != nil
+        }
+        if item.action == #selector(showWorkerLog(_:)) {
+            return keyEditor?.window?.attachedSheet == nil
         }
         if item.action == #selector(frameSelection(_:)) {
             return keyEditor?.previewWorkspace.viewport != nil

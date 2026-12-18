@@ -4,9 +4,10 @@ import AppKit
 ///
 /// A new window cascades from the frontmost document window, or centers when there is none. It
 /// takes the window size and pane widths that the user last left a document window with, and
-/// otherwise gives the source a readable share of a roomy window. The hidden default
+/// otherwise gives the source a readable share of a roomy window. It also shows or hides the
+/// source, the inspector sidebar and the evaluation console as the user last left them. The hidden default
 /// `ScadrettoFixedWindowLayout` pins a test layout instead (1120 × 658 content points,
-/// centered, source and sidebar at their minimum widths) and never stores one. Under the window
+/// centered, every pane shown, source and sidebar at their minimum widths) and never stores one. Under the window
 /// toolbar that leaves the 608 × 638 point viewport the UI tests' projected model points were
 /// measured in.
 @MainActor
@@ -14,6 +15,14 @@ enum DocumentWindowLayout {
     struct PaneWidths: Equatable {
         var source: CGFloat
         var sidebar: CGFloat
+    }
+
+    /// The panes a window can hide. The model pane always shows.
+    struct HiddenPanes: OptionSet, Equatable {
+        let rawValue: Int
+        static let source = HiddenPanes(rawValue: 1 << 0)
+        static let sidebar = HiddenPanes(rawValue: 1 << 1)
+        static let console = HiddenPanes(rawValue: 1 << 2)
     }
 
     static let minimumWindowSize = NSSize(width: 780, height: 390)
@@ -34,6 +43,9 @@ enum DocumentWindowLayout {
         static let fixed = "ScadrettoFixedWindowLayout"
         static let contentSize = "documentWindowContentSize"
         static let paneWidths = "documentWindowPaneWidths"
+        static let hiddenPanes = "documentWindowHiddenPanes"
+        /// Where AppKit autosaves the customized window toolbar.
+        static let toolbar = "NSToolbar Configuration \(SourceWindowController.toolbarIdentifier)"
     }
 
     private static var defaults: UserDefaults { .standard }
@@ -108,9 +120,15 @@ enum DocumentWindowLayout {
                           sidebar: (minimum.sidebar + (sidebar - minimum.sidebar) * kept).rounded(.down))
     }
 
+    /// The panes a new window starts with hidden.
+    static var hiddenPanes: HiddenPanes {
+        isFixed ? [] : HiddenPanes(rawValue: defaults.integer(forKey: Key.hiddenPanes))
+    }
+
     /// Remembers what the user left a window with, for the next window.
-    static func remember(contentSize: NSSize?, panes: PaneWidths?) {
+    static func remember(contentSize: NSSize?, panes: PaneWidths?, hidden: HiddenPanes? = nil) {
         guard !isFixed else { return }
+        if let hidden { defaults.set(hidden.rawValue, forKey: Key.hiddenPanes) }
         if let contentSize, contentSize.width > 0, contentSize.height > 0 {
             defaults.set(NSStringFromSize(contentSize), forKey: Key.contentSize)
         }
@@ -119,9 +137,10 @@ enum DocumentWindowLayout {
         }
     }
 
-    /// Forgets the remembered layout, for UI tests that start from the defaults.
+    /// Forgets the remembered layout and toolbar, for UI tests that start from the defaults.
     static func reset() {
-        defaults.removeObject(forKey: Key.contentSize)
-        defaults.removeObject(forKey: Key.paneWidths)
+        for key in [Key.contentSize, Key.paneWidths, Key.hiddenPanes, Key.toolbar] {
+            defaults.removeObject(forKey: key)
+        }
     }
 }

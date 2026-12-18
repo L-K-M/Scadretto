@@ -42,6 +42,15 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
     private let consoleHeading = NSTextField(labelWithString: "Evaluation Console")
     private let candidateList = NSPopUpButton()
     let inspector = DiameterInspector()
+    /// The console's heading, diagnostic menu, filter and messages, which the window can hide.
+    private let consoleSection = NSStackView()
+    var outlineFocusView: NSView { instanceOutline }
+    var consoleFocusView: NSView { consoleSection }
+    var isConsoleHidden: Bool { consoleSection.isHidden }
+    /// Whether the shown result has an error, warning or deprecation for the console to show.
+    var hasConsoleDiagnostics: Bool {
+        result?.diagnostics.contains { [.error, .warning, .deprecated].contains($0.severity) } == true
+    }
     private var roots: [Item] = []
     private var byID: [UInt32: Item] = [:]
     private var candidates: [UInt32] = []
@@ -114,8 +123,11 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
         candidateList.target = self
         candidateList.action = #selector(chooseCandidate)
         candidateList.isHidden = true
-        let panel = NSStackView(views: [instancesHeading, outlineScroll, candidateList, inspector, consoleHeading,
-                                       diagnosticMenu, filter, consoleScroll])
+        for view in [consoleHeading, diagnosticMenu, filter, consoleScroll] { consoleSection.addArrangedSubview(view) }
+        consoleSection.orientation = .vertical
+        consoleSection.alignment = .leading
+        consoleSection.spacing = 6
+        let panel = NSStackView(views: [instancesHeading, outlineScroll, candidateList, inspector, consoleSection])
         panel.orientation = .vertical
         panel.alignment = .leading
         panel.spacing = 6
@@ -128,6 +140,7 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
             panel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
             outlineScroll.widthAnchor.constraint(equalTo: panel.widthAnchor),
             outlineScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 90),
+            consoleSection.widthAnchor.constraint(equalTo: panel.widthAnchor),
             consoleScroll.widthAnchor.constraint(equalTo: panel.widthAnchor),
             consoleScroll.heightAnchor.constraint(equalTo: outlineScroll.heightAnchor, multiplier: 0.65),
             diagnosticMenu.widthAnchor.constraint(lessThanOrEqualTo: panel.widthAnchor),
@@ -137,9 +150,14 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
         ])
         setCurrent(false)
         rebuildDiagnostics()
+        rebuildConsole()
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func setConsoleHidden(_ hidden: Bool) {
+        consoleSection.isHidden = hidden
+    }
 
     func show(result: EvaluationResult, instances: [InstanceRecord], operations: [OperationRecord]) {
         self.result = result
@@ -264,6 +282,7 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
             diagnosticMenu.lastItem?.tag = index + 1
         }
         diagnosticMenu.selectItem(at: 0)
+        diagnosticMenu.isHidden = diagnostics.isEmpty
     }
 
     @objc private func revealDiagnostic() {
@@ -284,6 +303,13 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
                                                               .foregroundColor: Self.consoleColor(for: group)]
             if row.fileID != nil { attributes[.link] = NSNumber(value: index) }
             content.append(NSAttributedString(string: row.text + "\n", attributes: attributes))
+        }
+        if content.length == 0 {
+            let text = messages.isEmpty ? "No evaluation messages." : "No messages for this filter."
+            content.append(NSAttributedString(string: text, attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                .foregroundColor: NSColor.secondaryLabelColor,
+            ]))
         }
         console.textStorage?.setAttributedString(content)
     }

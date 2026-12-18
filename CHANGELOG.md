@@ -33,6 +33,17 @@ All notable changes to this project are documented here. The format follows
   special variables and modifiers, in Xcode's light and dark palettes.
 - The app menu has Services, Hide Scadretto (Command-H), Hide Others and
   Show All, and View > Show Toolbar (Option-Command-T) hides the toolbar.
+- View > Hide Source (Option-Command-1), Hide Inspector (Option-Command-2)
+  and Hide Evaluation Console (Option-Command-3), with matching toolbar
+  buttons. New windows open with the panes you last left hidden or shown.
+  Find and Go to Line show a hidden source. Control-Tab moves from the
+  source to the next pane.
+- The console shows itself when an evaluation brings new errors, warnings
+  or deprecations, unless the inspector is hidden, and says when there is
+  nothing to show.
+- An Evaluate Preview toolbar button, and View > Customize Toolbar.
+- A spinner beside the preview status once an evaluation takes longer than
+  1.5 seconds.
 
 ### Changed
 
@@ -47,6 +58,9 @@ All notable changes to this project are documented here. The format follows
   quick re-evaluations no longer flash the viewport.
 - Syntax colors are painted only on the lines in view, and the source is
   parsed incrementally, which keeps typing fast in large files.
+- Model > Retry Preview reads Evaluate Preview unless the last evaluation
+  failed or was canceled, and is unavailable while one runs. Frame Model
+  needs a model, and the Find commands sit in Edit > Find.
 
 ### Fixed
 
