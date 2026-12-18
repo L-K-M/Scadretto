@@ -38,6 +38,7 @@ final class KeyboardShortcutsController: NSWindowController {
         Shortcut(section: "Editing", action: "Go to Line…", keys: "⌘L"),
         Shortcut(section: "Views", action: "Frame Model", keys: "⌘0"),
         Shortcut(section: "Views", action: "Top / Bottom / Left / Right / Front / Back / Diagonal", keys: "⌘1–⌘7"),
+        Shortcut(section: "Views", action: "Show or Hide Toolbar", keys: "⌥⌘T"),
         Shortcut(section: "Model", action: "Retry Preview", keys: "⌘R"),
         Shortcut(section: "Model", action: "Shared-Source Constellation", keys: "⇧⌘L"),
         Shortcut(section: "Model", action: "Pin Comparison Cut", keys: "⇧⌘C"),

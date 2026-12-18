@@ -64,6 +64,9 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    /// The app restores only AppKit's own window and document state, which supports secure coding.
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
         do {
             try NSDocumentController.shared.openUntitledDocumentAndDisplay(true)
@@ -94,6 +97,14 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         app.addItem(.separator())
         let settings = app.addItem(withTitle: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",")
         settings.target = self
+        app.addItem(.separator())
+        let services = addMenu("Services", to: app)
+        NSApp.servicesMenu = services
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide Scadretto", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)),
+                    keyEquivalent: "h").keyEquivalentModifierMask = [.command, .option]
+        app.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         app.addItem(.separator())
         app.addItem(withTitle: "Quit Scadretto", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
@@ -203,6 +214,10 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
             snap.addItem(withTitle: title, action: #selector(ScadrettoDocument.setDragSnap(_:)),
                          keyEquivalent: "").representedObject = step
         }
+        view.addItem(.separator())
+        // NSWindow retitles this Hide Toolbar while the toolbar shows.
+        view.addItem(withTitle: "Show Toolbar", action: #selector(NSWindow.toggleToolbarShown(_:)), keyEquivalent: "t")
+            .keyEquivalentModifierMask = [.command, .option]
 
         let model = addMenu("Model", to: menu)
         model.addItem(withTitle: "Retry Preview", action: #selector(ScadrettoDocument.retryPreview(_:)), keyEquivalent: "r")
