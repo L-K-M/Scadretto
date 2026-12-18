@@ -32,6 +32,22 @@ private func operand(_ id: UInt32, mesh: UInt32, x: Double) -> ViewportOperand {
     #expect(ghost.omitted == 1)
 }
 
+/// The renderer shades faces by their counterclockwise outward winding, so a ghost placed by a
+/// mirroring transform must not turn inside out.
+@Test func aMirroredGhostOperandKeepsItsOutwardWinding() {
+    var mirror = matrix_identity_double4x4
+    mirror.columns.0.x = -1
+    let mirrored = ViewportOperand(id: 1, meshID: 0, world: mirror, isSubtracted: true)
+    let ghost = ViewportGhost(operands: [operand(2, mesh: 0, x: 0), mirrored], meshes: [0: triangle])
+    let mesh = try! #require(ghost.mesh)
+    func normal(ofTriangle index: Int) -> SIMD3<Double> {
+        let corners = mesh.indices[(3 * index)..<(3 * index + 3)].map { mesh.positions[Int($0)] }
+        return simd_cross(corners[1] - corners[0], corners[2] - corners[0])
+    }
+    #expect(normal(ofTriangle: 0).z > 0)
+    #expect(normal(ofTriangle: 1).z > 0, "The mirrored copy must face +Z like its source triangle")
+}
+
 @Test func onlyAnInvertibleFrameTakesAHandle() {
     let flattened = simd_double4x4(diagonal: SIMD4(0, 1, 1, 1))
     let sheared = simd_double4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(1, 0, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1)))
