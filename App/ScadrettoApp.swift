@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 @main
 @MainActor
-final class ScadrettoApp: NSObject, NSApplicationDelegate {
+final class ScadrettoApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private(set) var engineClient: EngineClient?
     private(set) var engineStartupError: String?
     private var settingsWindow: PreviewSettingsWindowController?
@@ -89,6 +89,62 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         controller.showWindow(sender)
     }
 
+    /// The text field being typed in, other than the source: the inspector's value, the find
+    /// bar, the Go to Line sheet or the shortcut search. Edit > Undo steps back through its own
+    /// typing there. The source's edits go through the document's checked history instead, as
+    /// does Undo from a field that keeps no history of its own.
+    private var focusedTextEditor: NSTextView? {
+        guard let window = NSApp.keyWindow, let text = window.firstResponder as? NSTextView,
+              text.isEditable, text.allowsUndo, text.undoManager != nil, text.window === window,
+              !text.isFieldEditor || text.delegate != nil,
+              (window.windowController as? SourceWindowController)?.sourceHasFocus != true else { return nil }
+        return text
+    }
+
+    /// The key window's document. A sheet or another window in front leaves the source alone.
+    private var activeDocument: ScadrettoDocument? {
+        NSApp.keyWindow?.windowController?.document as? ScadrettoDocument
+    }
+
+    @objc private func undoEditing(_ sender: Any?) {
+        if let editor = focusedTextEditor {
+            editor.breakUndoCoalescing()
+            editor.undoManager?.undo()
+        } else {
+            activeDocument?.undoSource(sender)
+        }
+    }
+
+    @objc private func redoEditing(_ sender: Any?) {
+        if let editor = focusedTextEditor {
+            editor.breakUndoCoalescing()
+            editor.undoManager?.redo()
+        } else {
+            activeDocument?.redoSource(sender)
+        }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(undoEditing(_:)):
+            if let editor = focusedTextEditor {
+                item.title = editor.undoManager?.undoMenuItemTitle ?? "Undo"
+                return editor.allowsUndo && editor.undoManager?.canUndo == true
+            }
+            item.title = activeDocument?.undoSourceTitle ?? "Undo"
+            return activeDocument?.canUndoSource == true
+        case #selector(redoEditing(_:)):
+            if let editor = focusedTextEditor {
+                item.title = editor.undoManager?.redoMenuItemTitle ?? "Redo"
+                return editor.allowsUndo && editor.undoManager?.canRedo == true
+            }
+            item.title = activeDocument?.redoSourceTitle ?? "Redo"
+            return activeDocument?.canRedoSource == true
+        default:
+            return true
+        }
+    }
+
     private func makeMainMenu() -> NSMenu {
         let menu = NSMenu()
         let app = addMenu("Scadretto", to: menu)
@@ -139,9 +195,9 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
                      action: #selector(ScadrettoDocument.copyFilePath(_:)), keyEquivalent: "")
 
         let edit = addMenu("Edit", to: menu)
-        edit.addItem(withTitle: "Undo", action: #selector(ScadrettoDocument.undoSource(_:)), keyEquivalent: "z")
-        let redo = edit.addItem(withTitle: "Redo", action: #selector(ScadrettoDocument.redoSource(_:)),
-                                keyEquivalent: "z")
+        edit.addItem(withTitle: "Undo", action: #selector(undoEditing(_:)), keyEquivalent: "z").target = self
+        let redo = edit.addItem(withTitle: "Redo", action: #selector(redoEditing(_:)), keyEquivalent: "z")
+        redo.target = self
         redo.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(.separator())
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
@@ -302,9 +358,15 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
     /// reflected without restarting the app.
     private func rebuildOpenRecentMenu() {
         openRecentMenu.removeAllItems()
-        let urls = NSDocumentController.shared.recentDocumentURLs
-        for url in urls.prefix(NSDocumentController.shared.maximumRecentDocumentCount) {
-            let item = NSMenuItem(title: url.lastPathComponent, action: #selector(openRecentDocument(_:)),
+        let urls = Array(NSDocumentController.shared.recentDocumentURLs
+            .prefix(NSDocumentController.shared.maximumRecentDocumentCount))
+        // Files that share a name also show their folder, so each item says which file it opens.
+        let counts = Dictionary(grouping: urls, by: \.lastPathComponent).mapValues(\.count)
+        for url in urls {
+            let name = url.lastPathComponent
+            let folder = (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+            let title = counts[name, default: 0] > 1 ? "\(name) · \(folder)" : name
+            let item = NSMenuItem(title: title, action: #selector(openRecentDocument(_:)),
                                   keyEquivalent: "")
             item.representedObject = url
             item.toolTip = url.path

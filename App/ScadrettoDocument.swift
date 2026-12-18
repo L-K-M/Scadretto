@@ -136,7 +136,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         toWriter writer: @escaping @Sendable ((@Sendable () -> Void)?) -> Void
     ) {
         io.withLock { $0.otherWriter = true }
-        super.relinquishPresentedItem(toWriter: { reacquirer in
+        super.relinquishPresentedItem(toWriter: { [weak self] reacquirer in
             writer { [weak self] in
                 self?.io.withLock { $0.otherWriter = false }
                 reacquirer?()
@@ -260,14 +260,15 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             resumeDeferredAutosave()
         }
         workspace.sidebar.inspector.onCommit = { [weak self, weak controller] value in
-            if let self, controller === editor { submitProperty(value) }
+            guard let self, controller === editor else { return false }
+            return submitProperty(value)
         }
         workspace.sidebar.inspector.onChoice = { [weak self, weak controller] index in
             if let self, controller === editor { chooseProperty(index) }
         }
         workspace.viewport?.onEditCommit = { [weak self, weak controller] sceneID, handleID, value in
             guard let self, controller === editor else { return false }
-            return commitProperty(value, sceneID: sceneID, handleID: handleID)
+            return commitProperty(value, sceneID: sceneID, handleID: handleID) == .applied
         }
     }
 
@@ -802,6 +803,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         }
         let choice = propertyChoices[selectedIndex]
         propertyChoiceID = choice.id
+        inspection.target = DiameterInspection.Target(scene: result.requestID, instance: instance.id,
+                                                      property: choice.id)
         inspection.property = choice.title
         inspection.fieldIdentifier = choice.fieldIdentifier
         showProperty(choice, selection: selection, result: result, instances: byID,
@@ -1011,24 +1014,30 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         featureSelection = selection
     }
 
-    private func submitProperty(_ text: String) {
+    /// Applies a value typed in the inspector. Returns whether the field is done with it: the
+    /// value was written or already matches the source. A rejected value keeps the field and the
+    /// message saying why, so it can be corrected.
+    private func submitProperty(_ text: String) -> Bool {
         guard let active = activeEdit,
-              let shown = propertyChoices.first(where: { $0.id == active.choiceID })?.value else { return }
+              let shown = propertyChoices.first(where: { $0.id == active.choiceID })?.value else { return false }
         guard let value = PropertyEntry.value(of: text, shown: shown) else {
             editor?.previewWorkspace.sidebar.inspector.showMessage("Enter a finite number.")
-            return
+            return false
         }
-        commitProperty(value, sceneID: active.requestID, handleID: nil)
+        return commitProperty(value, sceneID: active.requestID, handleID: nil) != .rejected
     }
 
+    /// What became of a property value from the inspector or a handle drag.
+    private enum PropertyCommit { case applied, unchanged, rejected }
+
     @discardableResult
-    private func commitProperty(_ value: Double, sceneID: UUID, handleID: UUID?) -> Bool {
-        guard let controller = editor else { return false }
+    private func commitProperty(_ value: Double, sceneID: UUID, handleID: UUID?) -> PropertyCommit {
+        guard let controller = editor else { return .rejected }
         let workspace = controller.previewWorkspace
         let inspector = workspace.sidebar.inspector
         guard !isComposing else {
             inspector.showMessage("Finish composing text before editing this property.")
-            return false
+            return .rejected
         }
         guard let active = activeEdit, active.requestID == sceneID,
               let result = workspace.result, result.requestID == sceneID, result.key == active.key,
@@ -1038,12 +1047,12 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
               active.choiceID == propertyChoiceID,
               handleID == nil || handleID == active.handle?.id else {
             inspector.showMessage(ExplicitEditError.staleSource.localizedDescription)
-            return false
+            return .rejected
         }
         do {
             guard let edit = try active.operation.edit(setting: value, in: source.snapshot) else {
                 refreshInspector()
-                return false
+                return .unchanged
             }
             let editedRange = try source.buffer.textRange(for: edit.range)
             let oldToken = String(decoding: edit.expected, as: UTF8.self)
@@ -1068,12 +1077,19 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             sourceChange = "Source change · \(oldToken) → \(newToken)"
             inspector.showMessage(sourceChange ?? "")
             Announcements.post("\(active.property) changed from \(oldToken) to \(newToken), \(active.scope)")
-            return true
+            return .applied
         } catch {
             inspector.showMessage(propertyMessage(for: error))
-            return false
+            return .rejected
         }
     }
+
+    /// Edit > Undo and Redo for the source history, which the app's own Undo and Redo use when no
+    /// other text field has the keyboard. A scrub's open group cannot be undone until it ends.
+    var canUndoSource: Bool { sourceGesture == nil && (typingEnd != nil || history.canUndo) }
+    var canRedoSource: Bool { sourceGesture == nil && history.canRedo }
+    var undoSourceTitle: String { typingEnd != nil ? "Undo Typing" : history.undoMenuItemTitle }
+    var redoSourceTitle: String { history.redoMenuItemTitle }
 
     @IBAction func undoSource(_ sender: Any?) {
         // Undo inside a gesture's open group would raise, so it waits for the gesture to end.
@@ -1165,20 +1181,13 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             return viewport.canCompare && !viewport.isDraggingHandle
         }
         if item.action == #selector(exportSTL(_:)) { return canExportSTL }
-        if item.action == #selector(undoSource(_:)) || item.action == #selector(redoSource(_:)),
-           sourceGesture != nil {
-            return false
-        }
         if item.action == #selector(undoSource(_:)) {
-            let typing = typingEnd != nil
-            if let menu = item as? NSMenuItem {
-                menu.title = typing ? "Undo Typing" : history.undoMenuItemTitle
-            }
-            return typing || history.canUndo
+            (item as? NSMenuItem)?.title = undoSourceTitle
+            return canUndoSource
         }
         if item.action == #selector(redoSource(_:)) {
-            if let menu = item as? NSMenuItem { menu.title = history.redoMenuItemTitle }
-            return history.canRedo
+            (item as? NSMenuItem)?.title = redoSourceTitle
+            return canRedoSource
         }
         if item.action == #selector(revertToLastSaved(_:)) {
             return fileURL != nil && (isDocumentEdited || hasUnautosavedChanges)

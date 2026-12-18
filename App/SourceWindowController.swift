@@ -106,6 +106,8 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
     let previewWorkspace = PreviewWorkspace()
 
     var selection: NSRange { editor.selectedRange() }
+    /// Whether the source editor has the keyboard, so Edit > Undo means the source history.
+    var sourceHasFocus: Bool { window?.firstResponder === editor }
 
     /// One more than the highest number among the document's other windows, so each title
     /// names a different window in the Window menu.

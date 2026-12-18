@@ -12,7 +12,10 @@ import AppKit
 ///     click 288 314
 ///     drag 300 310 340 310 0.8      (from, to, seconds; append "shift" for Shift)
 ///     key escape | key space-down | key space-up
-///     key ctrl-tab | key ctrl-shift-tab  (to the focused view, not the viewport)
+///     press return | press escape | press tab | press ctrl-tab | press ctrl-shift-tab  (to the focused view)
+///     focus field                   (the inspector's value field)
+///     type 4,5                      (text typed into the focused view)
+///     undo | redo                   (Edit > Undo or Redo, whatever they currently say)
 ///     menu Model "Lift All Knockouts"
 ///     menu Edit "Find" "Find…"      (a submenu item, by its titles)
 ///     choose "Pitch"                (an item of the first pop-up button that offers it)
@@ -100,6 +103,21 @@ enum DemoScript {
             if let event = NSEvent(cgEvent: wheel) { viewport.scrollWheel(with: event) }
         case "key":
             key(parts.count > 1 ? parts[1] : "")
+        case "press":
+            press(parts.count > 1 ? parts[1] : "")
+        case "focus":
+            (viewport?.window?.windowController as? SourceWindowController)?.previewWorkspace.sidebar.inspector
+                .focusFieldForDemo()
+        case "type":
+            // The key window's field when a sheet such as Go to Line is up.
+            guard let text = (NSApp.keyWindow ?? viewport?.window)?.firstResponder as? NSTextView else { return }
+            text.insertText(String(line.dropFirst("type ".count)), replacementRange: text.selectedRange())
+        case "undo", "redo":
+            let edit = NSApp.mainMenu?.items.first(where: { $0.title == "Edit" })?.submenu
+            guard let item = edit?.items[parts[0] == "undo" ? 0 : 1], let action = item.action else { return }
+            edit?.update()
+            note("\(parts[0]): \(item.title)\(item.isEnabled ? "" : " (disabled)")")
+            if item.isEnabled { NSApp.sendAction(action, to: item.target, from: item) }
         case "choose":
             // Picks an item in the first pop-up button that offers it, as a click would.
             let title = line.split(separator: "\"").map(String.init).dropFirst().first ?? ""
@@ -172,7 +190,16 @@ enum DemoScript {
             }
             note("\(name) split w=\(Int(split.bounds.width)): " + panes.joined(separator: ", "))
         }
-        note("\(name) focus: \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none")")
+        note("\(name) focus: \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none")"
+            + "\(NSApp.keyWindow === window ? "" : " (window not key)")")
+        if let inspector = (window.windowController as? SourceWindowController)?.previewWorkspace.sidebar.inspector {
+            note("\(name) inspector: \(inspector.demoDescription)")
+        }
+        if let edit = NSApp.mainMenu?.items.first(where: { $0.title == "Edit" })?.submenu {
+            edit.update()
+            note("\(name) Edit: " + edit.items.prefix(2).map { "\($0.title)\($0.isEnabled ? "" : " (disabled)")" }
+                .joined(separator: " | "))
+        }
         let tools = window.toolbar?.items.map { item in
             "\(item.itemIdentifier.rawValue.replacingOccurrences(of: "Scadretto.", with: ""))"
                 + "\(item.isEnabled ? "" : " disabled")\(item.toolTip.map { " [\($0)]" } ?? "")"
@@ -228,18 +255,28 @@ enum DemoScript {
         }
     }
 
+    /// A key press delivered to the focused view, as the window would deliver it.
+    private static func press(_ name: String) {
+        guard let window = viewport?.window, let responder = window.firstResponder else { return }
+        let (characters, code, flags): (String, UInt16, NSEvent.ModifierFlags) = switch name {
+        case "return": ("\r", 36, [])
+        case "tab": ("\t", 48, [])
+        case "escape": ("\u{1b}", 53, [])
+        case "ctrl-tab": ("\t", 48, .control)
+        case "ctrl-shift-tab": ("\t", 48, [.control, .shift])
+        default: ("", 0, [])
+        }
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                           timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: window.windowNumber, context: nil, characters: characters,
+                                           charactersIgnoringModifiers: characters, isARepeat: false,
+                                           keyCode: code) else { return }
+        responder.keyDown(with: event)
+    }
+
     private static func key(_ name: String) {
         guard let viewport, let window = viewport.window else { return }
-        if name == "ctrl-tab" || name == "ctrl-shift-tab" {
-            let flags: NSEvent.ModifierFlags = name == "ctrl-tab" ? .control : [.control, .shift]
-            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
-                                               timestamp: ProcessInfo.processInfo.systemUptime,
-                                               windowNumber: window.windowNumber, context: nil, characters: "\t",
-                                               charactersIgnoringModifiers: "\t", isARepeat: false,
-                                               keyCode: 48) else { return }
-            window.firstResponder?.keyDown(with: event)
-            return
-        }
+
         let (characters, code, type): (String, UInt16, NSEvent.EventType) = switch name {
         case "escape": ("\u{1b}", 53, .keyDown)
         case "space-down": (" ", 49, .keyDown)
