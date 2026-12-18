@@ -167,6 +167,34 @@ appearance; #172 and `codex/console-severity-colors` both color the console;
 A duplicate STL export PR from the third audit was closed after the equivalent
 implementation reached main.
 
+On 2026-12-18 every PR listed above as open was merged or closed through one
+integration branch. Merged: #135, #145, #146, #149, #151, #152, #155, #156,
+#157, #158, #160, #163, #168, #169, #172, #173, #174, #175, #176 and #179.
+The overlaps were resolved as follows:
+
+- Go to Line keeps #163's command, which selects the target line as Xcode
+  does, and finds the line through #149's `SourceBuffer.lineRange(atLine:)`.
+- The visible-only painter from #169 takes its colors from #158's
+  `SyntaxTheme`.
+- #173's status bar takes its error ranges from #169's off-main conversion,
+  including the zero-length ranges of missing tokens.
+- #172 keeps main's console colors from #170 and adds its outline symbols,
+  cell reuse, link styling and singular diagnostic count.
+- #156 keeps Knockouts' exact per-triangle normals, which already removed the
+  multisampling facing dots, and adds its camera-following lights, highlight,
+  rim, graphite background and mirrored-ghost winding fix.
+- #176's 300 ms stale dim and Knockouts' punch hold both have to elapse before
+  the scene dims.
+- #157 keeps #159's Open Recent and adds its error presentation.
+- #145 made the same change as #151.
+
+Closed without merging: #147 (Frame Selection, completed by #150), #178 (a
+second icon mechanism; #140 ships the icon and the CI and packaging gates
+require `AppIcon.icns`), #153 (a light canvas; see E1) and #128 (a macOS 26
+deployment target against the macOS 14 target, and a workspace rewrite that
+predates #133, #138, #142, #146, #159 and #163). #128's standard app menu
+items and View > Show Toolbar were ported.
+
 Deferred review suggestions: the final icon reviews suggested a larger
 transparent macOS icon margin and clearer wording about local renderer version
 sensitivity. Both are minor polish items left for a follow-up after two
@@ -827,8 +855,9 @@ color only; base color, grid and overlay palettes remain hard-coded. PR #156
 deliberately keeps a dark graphite gradient in both appearances: the handle
 guides are light cyan (`ViewportDiameterHandle.swift`, `ViewportLinearHandle.swift`)
 and the caliper, comparison and constellation plates are light ink on dark
-plates, so a light canvas needs those palettes first. Decide one direction
-before merging both PRs.
+plates, so a light canvas needs those palettes first. Decision on
+2026-12-18: the viewport stays dark. PR #156 is merged and PR #153 is closed;
+revisit a light canvas together with light handle and plate palettes.
 
 Acceptance: all states meet contrast requirements in light and dark
 appearance; selection remains visible without relying on color alone.
@@ -1765,6 +1794,9 @@ pixels.
 
 Acceptance: the bore-clicking UI tests pass on main.
 
+Status: PR #146 was merged on 2026-12-18. The bore-clicking UI tests have not
+been rerun with its fixed layout yet.
+
 ### L2. P2: an inspector refresh can overwrite a value being typed
 
 Evidence: `DiameterInspector.show(_:)` always assigns `field.stringValue` and
@@ -2033,10 +2065,9 @@ for each of its IDs.
 
 ## H. Recommended implementation sequence
 
-0. L1 and the sixth audit's open PRs: restore the UI-test baseline (PR #146 or
-   re-measured points), then review and merge or close #146, #156, #158, #163,
-   #168, #169 and #172-#176, resolving the overlaps listed under "Completed in
-   these audits".
+0. Rerun the bore-clicking UI tests with PR #146's fixed layout to close L1.
+   The sixth audit's open PRs were merged or closed on 2026-12-18 (see
+   "Completed in these audits").
 1. I1/I2/I4: close conflict presentation, completion and diagnostic/failure
    recovery before adding more surface area.
 2. I3/I6/C1/C8/C9/C10: improve formatting, adaptive layout, scrolling and the
