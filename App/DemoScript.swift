@@ -12,11 +12,15 @@ import AppKit
 ///     click 288 314
 ///     drag 300 310 340 310 0.8      (from, to, seconds; append "shift" for Shift)
 ///     key escape | key space-down | key space-up
+///     key ctrl-tab | key ctrl-shift-tab  (to the focused view, not the viewport)
 ///     menu Model "Lift All Knockouts"
+///     menu Edit "Find" "Find…"      (a submenu item, by its titles)
 ///     choose "Pitch"                (an item of the first pop-up button that offers it)
 ///     scroll 300 310 3              (mouse wheel lines at a point)
 ///     action undoSource:            (a document action, as its menu item would send it)
 ///     snapshot NAME                 (the window's AppKit views, for overlays the frames lack)
+///     state NAME                    (pane frames, focus, toolbar and View menu, as notes)
+///     resize 900 600                (the window's content size, in points)
 @MainActor
 enum DemoScript {
     static func startIfRequested() {
@@ -110,13 +114,31 @@ enum DemoScript {
             let document = (viewport?.window?.windowController as? SourceWindowController)?.document
             NSApp.sendAction(Selector(parts[1]), to: document, from: nil)
         case "menu":
-            let quoted = line.split(separator: "\"").map(String.init)
-            guard parts.count > 1, quoted.count > 1,
-                  let menu = NSApp.mainMenu?.items.first(where: { $0.title == parts[1] })?.submenu,
-                  let item = menu.items.first(where: { $0.title == quoted[1] }), let action = item.action else { return }
-            // Without a key window the responder chain stops short of the document.
-            let document = (viewport?.window?.windowController as? SourceWindowController)?.document
-            NSApp.sendAction(action, to: item.target ?? document, from: item)
+            // The quoted titles sit at the odd indexes: menu Edit "Find" "Find…".
+            let titles = line.split(separator: "\"", omittingEmptySubsequences: false).map(String.init)
+                .enumerated().filter { $0.offset % 2 == 1 }.map(\.element)
+            guard parts.count > 1, var menu = NSApp.mainMenu?.items.first(where: { $0.title == parts[1] })?.submenu,
+                  !titles.isEmpty else { return }
+            validate(menu)
+            var found: NSMenuItem?
+            for title in titles {
+                guard let item = menu.items.first(where: { $0.title == title }) else { return }
+                found = item
+                if let submenu = item.submenu {
+                    validate(submenu)
+                    menu = submenu
+                }
+            }
+            guard let item = found, let action = item.action else { return }
+            // Without a key window the responder chain stops short of the window and document.
+            let controller = viewport?.window?.windowController
+            let target = item.target ?? (controller?.responds(to: action) == true ? controller : controller?.document)
+            NSApp.sendAction(action, to: target, from: item)
+        case "state":
+            noteState(parts.count > 1 ? parts[1] : "state")
+        case "resize":
+            guard numbers.count >= 2, let window = viewport?.window else { return }
+            window.setContentSize(NSSize(width: numbers[0], height: numbers[1]))
         default:
             break
         }
@@ -138,6 +160,50 @@ enum DemoScript {
         if !content.isFlipped { rect.origin.y = content.bounds.height - rect.maxY }
         note("snapshot \(name): viewport at \(Int(rect.minX * scale)),\(Int(rect.minY * scale)) "
             + "\(Int(rect.width * scale))x\(Int(rect.height * scale)) px")
+    }
+
+    /// Notes what a check of the window layout needs: each split pane's frame and visibility,
+    /// the focused view, the toolbar items, and the View and Model menus as validation leaves them.
+    private static func noteState(_ name: String) {
+        guard let window = viewport?.window, let content = window.contentView else { return }
+        if let split = content.subviews.first(where: { $0 is NSSplitView }) as? NSSplitView {
+            let panes = split.arrangedSubviews.map { view in
+                "\(type(of: view)) x=\(Int(view.frame.minX)) w=\(Int(view.frame.width))\(view.isHidden ? " hidden" : "")"
+            }
+            note("\(name) split w=\(Int(split.bounds.width)): " + panes.joined(separator: ", "))
+        }
+        note("\(name) focus: \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none")")
+        let tools = window.toolbar?.items.map { item in
+            "\(item.itemIdentifier.rawValue.replacingOccurrences(of: "Scadretto.", with: ""))"
+                + "\(item.isEnabled ? "" : " disabled")\(item.toolTip.map { " [\($0)]" } ?? "")"
+        } ?? []
+        note("\(name) toolbar: " + tools.joined(separator: ", "))
+        for title in ["View", "Model"] {
+            guard let menu = NSApp.mainMenu?.items.first(where: { $0.title == title })?.submenu else { continue }
+            validate(menu)
+            let items = menu.items.filter { !$0.isSeparatorItem }.prefix(title == "View" ? 40 : 3).map {
+                "\($0.title)\($0.isEnabled ? "" : " (disabled)")"
+            }
+            note("\(name) \(title): " + items.joined(separator: " | "))
+            for item in menu.items where item.action == #selector(NSWindow.toggleFullScreen(_:)) {
+                note("\(name) \(item.title) key: \(item.keyEquivalentModifierMask.rawValue) \(item.keyEquivalent.debugDescription)")
+            }
+        }
+    }
+
+    /// Validates a menu as a key window would. A window that is not key, because the app could
+    /// not activate, leaves the window controller out of AppKit's own validation.
+    private static func validate(_ menu: NSMenu) {
+        menu.update()
+        guard let controller = viewport?.window?.windowController as? SourceWindowController else { return }
+        for item in menu.items where item.target == nil {
+            guard let action = item.action else { continue }
+            if controller.responds(to: action) {
+                item.isEnabled = controller.validateMenuItem(item)
+            } else if let document = controller.document as? ScadrettoDocument, document.responds(to: action) {
+                item.isEnabled = document.validateUserInterfaceItem(item)
+            }
+        }
     }
 
     private static func popups(in view: NSView) -> [NSPopUpButton] {
@@ -164,6 +230,16 @@ enum DemoScript {
 
     private static func key(_ name: String) {
         guard let viewport, let window = viewport.window else { return }
+        if name == "ctrl-tab" || name == "ctrl-shift-tab" {
+            let flags: NSEvent.ModifierFlags = name == "ctrl-tab" ? .control : [.control, .shift]
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                               timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: window.windowNumber, context: nil, characters: "\t",
+                                               charactersIgnoringModifiers: "\t", isARepeat: false,
+                                               keyCode: 48) else { return }
+            window.firstResponder?.keyDown(with: event)
+            return
+        }
         let (characters, code, type): (String, UInt16, NSEvent.EventType) = switch name {
         case "escape": ("\u{1b}", 53, .keyDown)
         case "space-down": (" ", 49, .keyDown)

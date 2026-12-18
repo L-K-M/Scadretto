@@ -152,21 +152,17 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "Next Syntax Error", action: #selector(SourceWindowController.jumpToNextSyntaxError(_:)),
                      keyEquivalent: "'")
         edit.addItem(.separator())
-        let find = edit.addItem(withTitle: "Find…", action: #selector(NSTextView.performTextFinderAction(_:)),
-                                keyEquivalent: "f")
-        find.tag = NSTextFinder.Action.showFindInterface.rawValue
-        let replace = edit.addItem(withTitle: "Find and Replace…",
-                                   action: #selector(NSTextView.performTextFinderAction(_:)),
-                                   keyEquivalent: "f")
-        replace.keyEquivalentModifierMask = [.command, .option]
-        replace.tag = NSTextFinder.Action.showReplaceInterface.rawValue
+        // The Find commands act on the source and show it when it is hidden.
+        let find = addMenu("Find", to: edit)
         let findActions: [(String, String, NSEvent.ModifierFlags, NSTextFinder.Action)] = [
+            ("Find…", "f", [.command], .showFindInterface),
+            ("Find and Replace…", "f", [.command, .option], .showReplaceInterface),
             ("Find Next", "g", [.command], .nextMatch),
             ("Find Previous", "g", [.command, .shift], .previousMatch),
             ("Use Selection for Find", "e", [.command], .setSearchString),
         ]
         for (title, key, modifiers, action) in findActions {
-            let item = edit.addItem(withTitle: title, action: #selector(NSTextView.performTextFinderAction(_:)),
+            let item = find.addItem(withTitle: title, action: #selector(SourceWindowController.findInSource(_:)),
                                     keyEquivalent: key)
             item.keyEquivalentModifierMask = modifiers
             item.tag = action.rawValue
@@ -179,6 +175,16 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "Go to Line…", action: #selector(SourceWindowController.goToLine(_:)), keyEquivalent: "l")
 
         let view = addMenu("View", to: menu)
+        // The window retitles these Show or Hide as each pane appears or disappears.
+        let paneCommands: [(String, String, Selector)] = [
+            ("Hide Source", "1", #selector(SourceWindowController.toggleSourcePane(_:))),
+            ("Hide Inspector", "2", #selector(SourceWindowController.toggleInspectorPane(_:))),
+            ("Hide Evaluation Console", "3", #selector(SourceWindowController.toggleConsolePane(_:))),
+        ]
+        for (title, key, action) in paneCommands {
+            view.addItem(withTitle: title, action: action, keyEquivalent: key).keyEquivalentModifierMask = [.command, .option]
+        }
+        view.addItem(.separator())
         view.addItem(withTitle: "Frame Model", action: #selector(ScadrettoDocument.frameModel(_:)), keyEquivalent: "0")
         let frameSelection = view.addItem(withTitle: "Frame Selection",
                                           action: #selector(ScadrettoDocument.frameSelection(_:)),
@@ -218,9 +224,14 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         // NSWindow retitles this Hide Toolbar while the toolbar shows.
         view.addItem(withTitle: "Show Toolbar", action: #selector(NSWindow.toggleToolbarShown(_:)), keyEquivalent: "t")
             .keyEquivalentModifierMask = [.command, .option]
+        // AppKit adds Enter Full Screen below these.
+        view.addItem(withTitle: "Customize Toolbar…", action: #selector(NSWindow.runToolbarCustomizationPalette(_:)),
+                     keyEquivalent: "")
 
         let model = addMenu("Model", to: menu)
-        model.addItem(withTitle: "Retry Preview", action: #selector(ScadrettoDocument.retryPreview(_:)), keyEquivalent: "r")
+        // The document retitles this Retry Preview after a failed or canceled evaluation.
+        model.addItem(withTitle: "Evaluate Preview", action: #selector(ScadrettoDocument.retryPreview(_:)),
+                      keyEquivalent: "r")
         model.addItem(withTitle: "Cancel Evaluation", action: #selector(ScadrettoDocument.cancelPreview(_:)), keyEquivalent: "")
         model.addItem(withTitle: "Reveal Selected Source", action: #selector(ScadrettoDocument.revealSelectedInstance(_:)),
                       keyEquivalent: "")

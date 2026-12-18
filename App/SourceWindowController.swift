@@ -18,8 +18,10 @@ struct ConstellationMarker {
     let kind: ConstellationOverlay.Kind
 }
 
-final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSplitViewDelegate, NSToolbarDelegate {
+final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSplitViewDelegate, NSToolbarDelegate,
+    NSToolbarItemValidation {
     private static let minimumPaneWidths = DocumentWindowLayout.minimumPaneWidths
+    nonisolated static let toolbarIdentifier = "ScadrettoWindowToolbar"
     static let wrapsLinesKey = "editorWrapsLines"
     static let fontSizeKey = "editorFontSize"
     static let defaultFontSize: CGFloat = 14
@@ -74,6 +76,11 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var paintObservers: [any NSObjectProtocol] = []
     /// The first layout gives the panes their starting widths; later ones keep the user's.
     private var didApplyInitialPaneWidths = false
+    /// Hidden panes keep no width in the split; these keep the width to show them at again.
+    private(set) var isSourceHidden = false
+    private(set) var isSidebarHidden = false
+    private var sourceWidthWhileHidden: CGFloat?
+    private var sidebarWidthWhileHidden: CGFloat?
     private var layoutObservers: [any NSObjectProtocol] = []
     private struct SourceRelationship {
         let scene: UUID
@@ -94,7 +101,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var dragExpanded = false
     private(set) var isConstellationPinned = false
     var canShowConstellation: Bool {
-        relationship != nil && previewWorkspace.viewport?.isComparing == false
+        relationship != nil && previewWorkspace.viewport?.isComparing == false && !isSourceHidden
     }
     let previewWorkspace = PreviewWorkspace()
 
@@ -165,7 +172,15 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
             constellation.trailingAnchor.constraint(equalTo: previewWorkspace.panel.trailingAnchor),
             constellation.bottomAnchor.constraint(equalTo: split.bottomAnchor),
         ])
-        window.initialFirstResponder = editor
+        let hidden = DocumentWindowLayout.hiddenPanes
+        isSourceHidden = hidden.contains(.source)
+        isSidebarHidden = hidden.contains(.sidebar)
+        scroll.isHidden = isSourceHidden
+        previewWorkspace.sidebar.isHidden = isSidebarHidden
+        previewWorkspace.sidebar.setConsoleHidden(hidden.contains(.console))
+        previewWorkspace.onConsoleShown = { [weak self] in self?.paneVisibilityChanged() }
+        window.initialFirstResponder = isSourceHidden ? previewWorkspace.viewport : editor
+        window.autorecalculatesKeyViewLoop = true
         window.acceptsMouseMovedEvents = true
         observeScrollingForSyntax()
         previewWorkspace.viewport?.onOverlayGeometryChange = { [weak self] in self?.updateConstellation() }
@@ -184,20 +199,65 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         static let axes = NSToolbarItem.Identifier("Scadretto.Axes")
         static let constellation = NSToolbarItem.Identifier("Scadretto.Constellation")
         static let comparison = NSToolbarItem.Identifier("Scadretto.Comparison")
-        static let all = [frameModel, standardViews, orthographic, edges, axes, constellation, comparison]
+        static let sourcePane = NSToolbarItem.Identifier("Scadretto.SourcePane")
+        static let consolePane = NSToolbarItem.Identifier("Scadretto.ConsolePane")
+        static let inspectorPane = NSToolbarItem.Identifier("Scadretto.InspectorPane")
+        static let evaluatePreview = NSToolbarItem.Identifier("Scadretto.EvaluatePreview")
+        static let defaults = [sourcePane, standardViews, frameModel, orthographic, edges, axes, constellation,
+                               comparison, .flexibleSpace, evaluatePreview, consolePane, inspectorPane]
+        static let allowed = defaults + [.space]
     }
 
     private func makeToolbar() -> NSToolbar {
-        let toolbar = NSToolbar(identifier: "ScadrettoWindowToolbar")
+        let toolbar = NSToolbar(identifier: Self.toolbarIdentifier)
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.sizeMode = .small
+        toolbar.allowsUserCustomization = true
+        toolbar.autosavesConfiguration = true
         return toolbar
+    }
+
+    /// A toolbar button that shows or hides a pane. Its tooltip names what a click does.
+    private func paneToolbarItem(_ identifier: NSToolbarItem.Identifier, label: String, symbol: String,
+                                 action: Selector) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = label
+        item.paletteLabel = label
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        item.target = self
+        item.action = action
+        item.menuFormRepresentation = NSMenuItem(title: label, action: action, keyEquivalent: "")
+        item.menuFormRepresentation?.target = self
+        _ = validateToolbarItem(item)
+        return item
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        guard ToolbarID.all.contains(identifier) else { return nil }
+        switch identifier {
+        case ToolbarID.sourcePane:
+            return paneToolbarItem(identifier, label: "Source", symbol: "sidebar.leading",
+                                   action: #selector(toggleSourcePane(_:)))
+        case ToolbarID.inspectorPane:
+            return paneToolbarItem(identifier, label: "Inspector", symbol: "sidebar.trailing",
+                                   action: #selector(toggleInspectorPane(_:)))
+        case ToolbarID.consolePane:
+            return paneToolbarItem(identifier, label: "Console", symbol: "terminal",
+                                   action: #selector(toggleConsolePane(_:)))
+        case ToolbarID.evaluatePreview:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = "Evaluate"
+            item.paletteLabel = "Evaluate Preview"
+            item.toolTip = "Evaluate Preview"
+            item.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Evaluate Preview")
+            item.target = sourceDocument
+            item.action = #selector(ScadrettoDocument.retryPreview(_:))
+            return item
+        default:
+            break
+        }
+        guard ToolbarID.allowed.contains(identifier) else { return nil }
         if identifier == ToolbarID.standardViews {
             let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 120, height: 28), pullsDown: false)
             popup.addItem(withTitle: "Standard Views")
@@ -211,6 +271,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
             popup.setAccessibilityIdentifier("toolbarStandardViews")
             let item = NSToolbarItem(itemIdentifier: identifier)
             item.label = "Standard Views"
+            item.paletteLabel = "Standard Views"
             item.view = popup
             return item
         }
@@ -249,6 +310,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         item.image = image
         item.label = label
+        item.paletteLabel = label
         item.title = label
         if [ToolbarID.orthographic, ToolbarID.edges, ToolbarID.axes].contains(identifier) {
             let button = NSButton(image: image ?? NSImage(), target: sourceDocument, action: action)
@@ -266,9 +328,9 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         return item
     }
 
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { ToolbarID.all }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { ToolbarID.allowed }
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { ToolbarID.all }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { ToolbarID.defaults }
 
     @objc private func standardViewSelected(_ sender: NSPopUpButton) {
         guard let item = sender.selectedItem else { return }
@@ -312,8 +374,18 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         // A full-screen window's size describes the screen, not a size to open the next one at.
         let size = includingWindow && !window.styleMask.contains(.fullScreen)
             ? window.contentRect(forFrameRect: window.frame).size : nil
-        DocumentWindowLayout.remember(contentSize: size, panes: .init(source: scroll.frame.width,
-                                                                      sidebar: previewWorkspace.sidebar.frame.width))
+        let widths = DocumentWindowLayout.PaneWidths(
+            source: isSourceHidden ? sourceWidthWhileHidden ?? 0 : scroll.frame.width,
+            sidebar: isSidebarHidden ? sidebarWidthWhileHidden ?? 0 : previewWorkspace.sidebar.frame.width)
+        DocumentWindowLayout.remember(contentSize: size, panes: widths, hidden: hiddenPanes)
+    }
+
+    private var hiddenPanes: DocumentWindowLayout.HiddenPanes {
+        var hidden: DocumentWindowLayout.HiddenPanes = []
+        if isSourceHidden { hidden.insert(.source) }
+        if isSidebarHidden { hidden.insert(.sidebar) }
+        if previewWorkspace.sidebar.isConsoleHidden { hidden.insert(.console) }
+        return hidden
     }
 
     /// The `didResizeSubviewsNotification` key AppKit adds only when the user drags a divider.
@@ -335,42 +407,165 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         proposedMaximumPosition - Self.minimumPaneWidths[dividerIndex + 1]
     }
 
+    // A hidden pane takes its divider with it.
+    func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool {
+        dividerIndex == 0 ? isSourceHidden : isSidebarHidden
+    }
+
     func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect,
                    forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
-        proposedEffectiveRect.union(drawnRect.insetBy(dx: -3, dy: 0))
+        // A hidden pane comes back through its command, not by dragging the window's edge.
+        if self.splitView(splitView, shouldHideDividerAt: dividerIndex) { return .zero }
+        return proposedEffectiveRect.union(drawnRect.insetBy(dx: -3, dy: 0))
     }
 
     func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
         let bounds = splitView.bounds
         let divider = splitView.dividerThickness
-        let availableWidth = bounds.width - 2 * divider
-        let minimumTotal = Self.minimumPaneWidths.reduce(0, +)
-        guard availableWidth >= minimumTotal else { return }
-
         let source = scroll
         let inspector = previewWorkspace.sidebar
         if !didApplyInitialPaneWidths {
+            // The starting widths are for every pane shown; a hidden pane keeps its width for later.
+            let fullWidth = bounds.width - 2 * divider
+            guard fullWidth >= Self.minimumPaneWidths.reduce(0, +) else { return }
             didApplyInitialPaneWidths = true
-            let widths = DocumentWindowLayout.initialPaneWidths(forAvailableWidth: availableWidth)
+            let widths = DocumentWindowLayout.initialPaneWidths(forAvailableWidth: fullWidth)
             source.frame.size.width = widths.source
             inspector.frame.size.width = widths.sidebar
+            if isSourceHidden { sourceWidthWhileHidden = widths.source }
+            if isSidebarHidden { sidebarWidthWhileHidden = widths.sidebar }
         }
-        let minimumSource = Self.minimumPaneWidths[0]
-        let minimumInspector = Self.minimumPaneWidths[2]
-        let sourceExtra = max(0, source.frame.width - minimumSource)
-        let inspectorExtra = max(0, inspector.frame.width - minimumInspector)
+        let showsSource = !isSourceHidden
+        let showsSidebar = !isSidebarHidden
+        let availableWidth = bounds.width - CGFloat([showsSource, showsSidebar].filter { $0 }.count) * divider
+        let minimumSource = showsSource ? Self.minimumPaneWidths[0] : 0
+        let minimumInspector = showsSidebar ? Self.minimumPaneWidths[2] : 0
+        let minimumTotal = minimumSource + Self.minimumPaneWidths[1] + minimumInspector
+        guard availableWidth >= minimumTotal else { return }
+
+        let sourceExtra = showsSource ? max(0, source.frame.width - minimumSource) : 0
+        let inspectorExtra = showsSidebar ? max(0, inspector.frame.width - minimumInspector) : 0
         // Give the viewport the remaining space. At its minimum, shrink the side panes
-        // in proportion to how much the user widened each one.
+        // in proportion to how much the user widened each one. A hidden pane takes no space.
         let extra = sourceExtra + inspectorExtra
         let retainedFraction = extra > 0 ? min(1, (availableWidth - minimumTotal) / extra) : 1
-        let sourceWidth = (minimumSource + sourceExtra * retainedFraction).rounded(.down)
-        let inspectorWidth = (minimumInspector + inspectorExtra * retainedFraction).rounded(.down)
+        let sourceWidth = showsSource ? (minimumSource + sourceExtra * retainedFraction).rounded(.down) : 0
+        let inspectorWidth = showsSidebar ? (minimumInspector + inspectorExtra * retainedFraction).rounded(.down) : 0
         let modelWidth = availableWidth - sourceWidth - inspectorWidth
+        let modelX = bounds.minX + (showsSource ? sourceWidth + divider : 0)
         source.frame = NSRect(x: bounds.minX, y: bounds.minY, width: sourceWidth, height: bounds.height)
-        previewWorkspace.panel.frame = NSRect(x: bounds.minX + sourceWidth + divider, y: bounds.minY,
-                                             width: modelWidth, height: bounds.height)
+        previewWorkspace.panel.frame = NSRect(x: modelX, y: bounds.minY, width: modelWidth, height: bounds.height)
         inspector.frame = NSRect(x: bounds.maxX - inspectorWidth, y: bounds.minY,
                                  width: inspectorWidth, height: bounds.height)
+    }
+
+    // MARK: - Panes
+
+    @IBAction func toggleSourcePane(_ sender: Any?) {
+        let hiding = !isSourceHidden
+        if hiding {
+            finishComposition()
+            // A pinned constellation would keep its arrow keys with nothing to point at.
+            isConstellationPinned = false
+            if focusIsInside(scroll) { window?.makeFirstResponder(previewWorkspace.viewport) }
+        }
+        setSourceHidden(hiding)
+        if !hiding { window?.makeFirstResponder(editor) }
+    }
+
+    @IBAction func toggleInspectorPane(_ sender: Any?) {
+        let hiding = !isSidebarHidden
+        if hiding && focusIsInside(previewWorkspace.sidebar) { moveFocusOutOfSidebar() }
+        setSidebarHidden(hiding)
+    }
+
+    /// The console lives in the inspector sidebar, so showing it shows the sidebar too.
+    @IBAction func toggleConsolePane(_ sender: Any?) {
+        let sidebar = previewWorkspace.sidebar
+        let hiding = isConsoleShown
+        if hiding && focusIsInside(sidebar.consoleFocusView) { moveFocusOutOfSidebar() }
+        sidebar.setConsoleHidden(hiding)
+        if !hiding { setSidebarHidden(false) }
+        paneVisibilityChanged()
+    }
+
+    private var isConsoleShown: Bool { !isSidebarHidden && !previewWorkspace.sidebar.isConsoleHidden }
+
+    private func moveFocusOutOfSidebar() {
+        window?.makeFirstResponder(isSourceHidden ? previewWorkspace.viewport : editor)
+    }
+
+    private func setSourceHidden(_ hidden: Bool) {
+        guard hidden != isSourceHidden else { return }
+        if hidden {
+            sourceWidthWhileHidden = scroll.frame.width
+        } else if let width = sourceWidthWhileHidden {
+            scroll.frame.size.width = width
+        }
+        isSourceHidden = hidden
+        scroll.isHidden = hidden
+        relayoutPanes()
+    }
+
+    private func setSidebarHidden(_ hidden: Bool) {
+        guard hidden != isSidebarHidden else { return }
+        let sidebar = previewWorkspace.sidebar
+        if hidden {
+            sidebarWidthWhileHidden = sidebar.frame.width
+        } else if let width = sidebarWidthWhileHidden {
+            sidebar.frame.size.width = width
+        }
+        isSidebarHidden = hidden
+        sidebar.isHidden = hidden
+        relayoutPanes()
+    }
+
+    private func relayoutPanes() {
+        split.resizeSubviews(withOldSize: split.bounds.size)
+        split.needsDisplay = true
+        paneVisibilityChanged()
+        updateConstellation()
+    }
+
+    private func focusIsInside(_ pane: NSView) -> Bool {
+        (window?.firstResponder as? NSView)?.isDescendant(of: pane) == true
+    }
+
+    private func paneVisibilityChanged() {
+        window?.toolbar?.validateVisibleItems()
+        rememberLayout(includingWindow: false)
+    }
+
+    /// Shows the source pane when it is hidden, for commands that act on the text.
+    private func showSource() {
+        guard isSourceHidden else { return }
+        setSourceHidden(false)
+    }
+
+    /// The pane commands' current titles, such as "Hide Source".
+    private func paneCommandTitle(for action: Selector?) -> String? {
+        switch action {
+        case #selector(toggleSourcePane(_:)): "\(isSourceHidden ? "Show" : "Hide") Source"
+        case #selector(toggleInspectorPane(_:)): "\(isSidebarHidden ? "Show" : "Hide") Inspector"
+        case #selector(toggleConsolePane(_:)): "\(isConsoleShown ? "Hide" : "Show") Evaluation Console"
+        default: nil
+        }
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        if let title = paneCommandTitle(for: item.action) {
+            item.toolTip = title
+            item.menuFormRepresentation?.title = title
+        }
+        return true
+    }
+
+    /// Edit > Find commands act on this window's source, showing it first when it is hidden.
+    @IBAction func findInSource(_ sender: Any?) {
+        showSource()
+        // Find Next and Previous from the find bar's own field keep the focus there.
+        if !focusIsInside(scroll) { window?.makeFirstResponder(editor) }
+        editor.performTextFinderAction(sender)
     }
 
     private func configureEditor() {
@@ -582,6 +777,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let next = syntaxErrorRanges.first { $0.location >= caret && $0 != editor.selectedRange() }
             ?? syntaxErrorRanges[0]
         guard NSMaxRange(next) <= (editor.string as NSString).length else { return }
+        showSource()
         window?.makeFirstResponder(editor)
         editor.setSelectedRange(next)
         editor.scrollRangeToVisible(next)
@@ -590,6 +786,19 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(jumpToNextSyntaxError(_:)) { return !syntaxErrorRanges.isEmpty }
+        if let title = paneCommandTitle(for: menuItem.action) {
+            menuItem.title = title
+            return true
+        }
+        if menuItem.action == #selector(findInSource(_:)) {
+            // Another window, such as Keyboard Shortcuts, keeps its own find behavior.
+            guard window?.isKeyWindow == true else { return false }
+            // The text view validates the finder action the item stands for, by its tag.
+            let finderAction = NSMenuItem(title: menuItem.title,
+                                          action: #selector(NSTextView.performTextFinderAction(_:)), keyEquivalent: "")
+            finderAction.tag = menuItem.tag
+            return editor.validateUserInterfaceItem(finderAction)
+        }
         return true
     }
 
@@ -623,6 +832,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
     /// Asks for a line number and selects that line.
     @objc func goToLine(_ sender: Any?) {
         guard let window, window.attachedSheet == nil, let snapshot, !isComposing else { return }
+        showSource()
         let buffer = snapshot.buffer
         let lines = buffer.lineCount
         let alert = NSAlert()
@@ -763,7 +973,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     private func updateConstellation() {
         guard let relationship else { return }
-        guard let viewport = previewWorkspace.viewport,
+        guard let viewport = previewWorkspace.viewport, !isSourceHidden,
               viewport.presentedSceneID == relationship.scene, !viewport.isComparing, !isComposing else {
             constellation.diagram = nil
             constellation.isHidden = true
@@ -926,6 +1136,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     func reveal(_ range: NSRange?) {
+        showSource()
         if let range {
             editor.setSelectedRange(range)
             editor.scrollRangeToVisible(range)
@@ -1155,6 +1366,12 @@ private final class SourceTextView: NSTextView, SourceEditingActions {
     override func keyDown(with event: NSEvent) {
         // Typing during a scrub would interleave its own undo group with the scrub's.
         guard scrub == nil else { return }
+        // Tab indents here, so Control-Tab and Control-Shift-Tab move to the next or previous pane.
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if Int(event.keyCode) == kVK_Tab, modifiers.subtracting(.shift) == .control {
+            if modifiers.contains(.shift) { window?.selectPreviousKeyView(self) } else { window?.selectNextKeyView(self) }
+            return
+        }
         super.keyDown(with: event)
     }
 

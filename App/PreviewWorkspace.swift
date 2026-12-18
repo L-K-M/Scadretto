@@ -33,6 +33,9 @@ final class PreviewWorkspace {
     private(set) var result: EvaluationResult?
     private(set) var geometry: PreviewGeometry?
     private let status = NSTextField(labelWithString: "Evaluating…")
+    /// Spins beside the status once an evaluation has run for `evaluatingAnnouncementDelay`.
+    private let progress = NSProgressIndicator()
+    private var statusLeading: NSLayoutConstraint?
     private let snap = NSTextField(labelWithString: "")
     private let notice = NSTextField(labelWithString: "")
     private let stateCard = NSView()
@@ -44,6 +47,12 @@ final class PreviewWorkspace {
     private let compare = NSButton(title: "Compare", target: nil, action: #selector(ScadrettoDocument.toggleComparison(_:)))
     private let viewportError: String?
     private var hasGeometry = false
+    var canFrameModel: Bool { hasGeometry && viewport != nil }
+    /// Whether the last result had diagnostics, so the console opens again only when a clean
+    /// result is followed by one with diagnostics.
+    private var showedDiagnostics = false
+    /// The console opened itself for new diagnostics.
+    var onConsoleShown: (() -> Void)?
     private var renderedStatus: String?
     private var ghostIDs: [UInt32]? = []
     private var selectionGhostIDs: [UInt32] = []
@@ -125,17 +134,27 @@ final class PreviewWorkspace {
         compare.controlSize = .small
         compare.bezelStyle = .inline
         compare.setAccessibilityIdentifier("comparePreview")
+        progress.style = .spinning
+        progress.controlSize = .small
+        progress.isDisplayedWhenStopped = false
+        progress.setAccessibilityLabel("Evaluating preview")
         configureStateCard()
         let indicators = NSStackView(views: [snap, compare])
         indicators.spacing = 6
         indicators.alignment = .firstBaseline
         indicators.detachesHiddenViews = true
-        for item in [renderingView, status, notice, indicators] {
+        for item in [renderingView, progress, status, notice, indicators] {
             item.translatesAutoresizingMaskIntoConstraints = false
             panel.addSubview(item)
         }
+        let statusLeading = status.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: Self.statusInset)
+        self.statusLeading = statusLeading
         NSLayoutConstraint.activate([
-            status.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 10),
+            progress.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: Self.statusInset),
+            progress.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            progress.widthAnchor.constraint(equalToConstant: Self.progressSize),
+            progress.heightAnchor.constraint(equalToConstant: Self.progressSize),
+            statusLeading,
             status.trailingAnchor.constraint(lessThanOrEqualTo: notice.leadingAnchor, constant: -12),
             notice.trailingAnchor.constraint(lessThanOrEqualTo: indicators.leadingAnchor, constant: -8),
             notice.firstBaselineAnchor.constraint(equalTo: status.firstBaselineAnchor),
@@ -202,8 +221,17 @@ final class PreviewWorkspace {
         case failed(String)
     }
 
-    /// Seconds an evaluation runs before VoiceOver hears that it is still evaluating.
+    /// Seconds an evaluation runs before VoiceOver hears that it is still evaluating and the
+    /// spinner appears.
     private static let evaluatingAnnouncementDelay = 1.5
+    private static let statusInset: CGFloat = 10
+    private static let progressSize: CGFloat = 14
+    private static let progressSpacing: CGFloat = 5
+
+    private func showProgress(_ shown: Bool) {
+        statusLeading?.constant = shown ? Self.statusInset + Self.progressSize + Self.progressSpacing : Self.statusInset
+        if shown { progress.startAnimation(nil) } else { progress.stopAnimation(nil) }
+    }
 
     func expectComparison(_ change: ViewportView.Comparison, request: UUID, after key: EvaluationKey, revision: UInt64) {
         pendingComparison = PendingComparison(expected: ExpectedResult(request: request, key: key, revision: revision),
@@ -305,12 +333,14 @@ final class PreviewWorkspace {
         self.phase = phase
         evaluatingAnnouncement?.cancel()
         evaluatingAnnouncement = nil
+        showProgress(false)
         switch phase {
         case .evaluating:
             setPending("Evaluating…")
             evaluatingAnnouncement = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(Self.evaluatingAnnouncementDelay))
                 guard !Task.isCancelled else { return }
+                self?.showProgress(true)
                 self?.announce(.evaluating, "Evaluating", priority: .low)
             }
         case .cancelled:
@@ -329,6 +359,12 @@ final class PreviewWorkspace {
             discardPendingComparison()
             sidebar.show(result: result, instances: result.scene?.instances ?? [],
                          operations: result.scene?.operations ?? [])
+            let hasDiagnostics = sidebar.hasConsoleDiagnostics
+            if hasDiagnostics && !showedDiagnostics && sidebar.isConsoleHidden {
+                sidebar.setConsoleHidden(false)
+                onConsoleShown?()
+            }
+            showedDiagnostics = hasDiagnostics
             switch outcome {
             case .rendered, .empty:
                 let mesh = result.scene?.mesh
