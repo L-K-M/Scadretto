@@ -21,6 +21,16 @@ public enum SourceError: Error, Equatable, LocalizedError, Sendable {
     }
 }
 
+/// The kind of line separator a source file uses, as a status display names it.
+public enum LineEndingStyle: String, Equatable, Sendable {
+    case lf = "LF"
+    case crlf = "CRLF"
+    case cr = "CR"
+    /// The Unicode line or paragraph separator.
+    case unicode = "Unicode"
+    case mixed = "Mixed"
+}
+
 public struct SourceEdit: Equatable, Sendable {
     public let range: Range<Int>
     public let expected: Data
@@ -198,6 +208,34 @@ public struct SourceBuffer: Equatable, Sendable {
 
     public func lineNumber(atUTF16Offset offset: Int) -> Int {
         lowerBound(in: lineEnds, for: offset, by: \.offset) + 1
+    }
+
+    /// The number of display lines. A trailing newline still leaves a final
+    /// empty line, matching the cursor positions a text view offers.
+    public var lineCount: Int { lineNumber(atUTF16Offset: utf16Length) }
+
+    /// The UTF-16 range of a 1-based display line, excluding its line
+    /// separator. Returns nil when `line` is outside the buffer.
+    public func lineRange(atLine line: Int) -> NSRange? {
+        guard line >= 1, line <= lineCount else { return nil }
+        let start = line == 1 ? 0 : lineEnds[line - 2].offset + 1
+        let end = line - 1 < lineEnds.count ? lineEnds[line - 1].offset : utf16Length
+        guard start <= end, end <= utf16Length else { return nil }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// The line separators the file's bytes use, which saving keeps; nil for a single line.
+    public var lineEndingStyle: LineEndingStyle? {
+        func style(_ newline: Newline) -> LineEndingStyle {
+            switch newline {
+            case .lf: .lf
+            case .crlf: .crlf
+            case .cr: .cr
+            case .unicodeLine, .unicodeParagraph: .unicode
+            }
+        }
+        guard let first = lineEnds.first.map({ style($0.convention) }) else { return nil }
+        return lineEnds.allSatisfy { style($0.convention) == first } ? first : .mixed
     }
 
     public var sha256: String {

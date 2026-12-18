@@ -12,7 +12,7 @@ import ScadrettoCore
         _ = try await process.run(executable: worker, request: directory.appending(path: "request.json"),
                                   environment: ["PATH": "/bin:/usr/bin"], limits: EngineWorkerLimits())
         Issue.record("A signaled child returned successfully")
-    } catch EngineFailure.crashed(let signal, _) {
+    } catch EngineFailure.crashed(let signal, _, _) {
         #expect(signal == 15)
     }
 }
@@ -107,4 +107,25 @@ private func script(_ code: String, in directory: URL) throws -> URL {
     try Data(("#!/bin/sh\n" + code + "\n").utf8).write(to: worker)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: worker.path)
     return worker
+}
+
+@Test func workerOutputPastItsCapacityIsCutAndSaysSo() async throws {
+    func read(_ byteCount: Int) async throws -> (text: String, truncated: Bool) {
+        let pipe = Pipe()
+        let writer = pipe.fileHandleForWriting
+        let bytes = Data(repeating: UInt8(ascii: "x"), count: byteCount)
+        Thread.detachNewThread {
+            try? writer.write(contentsOf: bytes)
+            try? writer.close()
+        }
+        return await WorkerLog.read(pipe.fileHandleForReading)
+    }
+    let small = try await read(1_000)
+    #expect(small.text.utf8.count == 1_000)
+    #expect(!small.truncated)
+    let exact = try await read(WorkerLog.capacity)
+    #expect(!exact.truncated, "Output that exactly fills the capacity is complete")
+    let large = try await read(WorkerLog.capacity + 10_000)
+    #expect(large.text.utf8.count == WorkerLog.capacity)
+    #expect(large.truncated)
 }

@@ -5,6 +5,16 @@ import TreeSitterOpenscad
 
 public enum SyntaxKind: Sendable {
     case comment, string, number, keyword, identifier, error
+    /// The name a module or function call invokes, when OpenSCAD itself defines it.
+    case builtinCall
+    /// The name a module or function call invokes, when the program or a library defines it.
+    case call
+    /// The name a module or function declaration introduces.
+    case declaration
+    /// A special variable such as `$fn`.
+    case specialVariable
+    /// A statement modifier: `!` root, `#` highlight, `%` background or `*` disable.
+    case modifier
 }
 
 public struct SyntaxRange: Sendable {
@@ -73,6 +83,14 @@ private final class ParserHandle {
 public actor SyntaxParser {
     private let parser = ParserHandle()
     private var lastBytes: Data?
+    /// Kept so the next parse can reuse unchanged subtrees. The source bytes
+    /// stay alive in `lastBytes`, which tree-sitter requires of the caller.
+    /// An owning handle: replacing or clearing it deletes the native tree, so
+    /// a parse that fails or cannot reuse it cannot leak or leave it edited.
+    private var lastTree: TreeHandle?
+    /// BOM length of the cached tree's parsed content. A changed BOM shifts the
+    /// content handed to tree-sitter, so reuse is limited to equal starts.
+    private var lastParsedStart = 0
     private var lastRanges: [SyntaxRange] = []
     private var lastCalls: [SyntaxCall] = []
     private var lastExpressions: [Range<Int>] = []
@@ -88,16 +106,49 @@ public actor SyntaxParser {
             let start = source.buffer.bomLength
             let length = raw.count - start
             guard length <= UInt32.max else { throw SyntaxError.sourceTooLarge }
+            let previous: OpaquePointer?
+            if let cached = lastTree?.pointer, let oldBytes = lastBytes, lastParsedStart == start {
+                previous = cached
+                // The cached tree still describes the old content, so it must be
+                // edited to the new bytes before tree-sitter can reuse it.
+                var edit = Self.inputEdit(oldContent: oldBytes.subdata(in: start..<oldBytes.count),
+                                          newContent: raw.subdata(in: start..<raw.count))
+                withUnsafeMutablePointer(to: &edit) { ts_tree_edit(cached, $0) }
+            } else {
+                // The cached tree cannot be reused (for example the BOM length
+                // changed). Release it here instead of leaking it when the new
+                // tree replaces the reference below.
+                lastTree = nil
+                previous = nil
+            }
             let tree = raw.withUnsafeBytes { bytes in
                 if let base = bytes.bindMemory(to: CChar.self).baseAddress {
-                    return ts_parser_parse_string(parser.pointer, nil, base + start, UInt32(length))
+                    return ts_parser_parse_string(parser.pointer, previous, base + start, UInt32(length))
                 }
-                return "".withCString { ts_parser_parse_string(parser.pointer, nil, $0, 0) }
+                return "".withCString { ts_parser_parse_string(parser.pointer, previous, $0, 0) }
             }
-            guard let tree else { throw SyntaxError.parseFailed }
-            defer { ts_tree_delete(tree) }
-            let records = try Self.collect(ts_tree_root_node(tree), bomLength: start)
+            guard let tree else {
+                // The cached tree has just been edited and did not yield a
+                // result; drop it so a later parse cannot build on it.
+                lastTree = nil
+                throw SyntaxError.parseFailed
+            }
+            let records: (ranges: [SyntaxRange], calls: [SyntaxCall], expressions: [Range<Int>],
+                           moduleNames: [Range<Int>])
+            do {
+                records = try Self.collect(ts_tree_root_node(tree), source: raw, bomLength: start)
+            } catch {
+                // A cancelled walk leaves no usable tree behind; the next parse starts clean.
+                ts_tree_delete(tree)
+                lastTree = nil
+                lastBytes = nil
+                throw error
+            }
+            // Collect copied every range into fresh arrays, so replacing the
+            // cache releases the retiring tree immediately.
+            lastTree = TreeHandle(tree)
             lastBytes = raw
+            lastParsedStart = start
             lastRanges = records.ranges
             lastCalls = records.calls
             lastExpressions = records.expressions
@@ -108,12 +159,61 @@ public actor SyntaxParser {
                               moduleNames: lastModuleNames)
     }
 
-    private static func collect(_ root: TSNode, bomLength: Int) throws
+    /// The minimal edit between two versions of the same parsed content: the
+    /// common prefix, the replaced middle, and the common suffix. Tree-sitter
+    /// needs this before it will reuse a cached tree for new bytes.
+    private static func inputEdit(oldContent: Data, newContent: Data) -> TSInputEdit {
+        let oldBytes = Array(oldContent)
+        let newBytes = Array(newContent)
+        var prefix = 0
+        while prefix < oldBytes.count, prefix < newBytes.count, oldBytes[prefix] == newBytes[prefix] {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < oldBytes.count - prefix, suffix < newBytes.count - prefix,
+              oldBytes[oldBytes.count - 1 - suffix] == newBytes[newBytes.count - 1 - suffix] {
+            suffix += 1
+        }
+        return TSInputEdit(
+            start_byte: UInt32(prefix),
+            old_end_byte: UInt32(oldBytes.count - suffix),
+            new_end_byte: UInt32(newBytes.count - suffix),
+            start_point: point(of: prefix, in: oldBytes),
+            old_end_point: point(of: oldBytes.count - suffix, in: oldBytes),
+            new_end_point: point(of: newBytes.count - suffix, in: newBytes))
+    }
+
+    /// Row and byte column of a byte offset, counting `\n` as the line break.
+    private static func point(of byte: Int, in bytes: [UInt8]) -> TSPoint {
+        var row = 0
+        var column = 0
+        for index in 0..<byte {
+            if bytes[index] == 0x0A { row += 1; column = 0 } else { column += 1 }
+        }
+        return TSPoint(row: UInt32(row), column: UInt32(column))
+    }
+
+    private final class TreeHandle {
+        let pointer: OpaquePointer
+
+        init(_ pointer: OpaquePointer) {
+            self.pointer = pointer
+        }
+
+        deinit {
+            ts_tree_delete(pointer)
+        }
+    }
+
+    private static func collect(_ root: TSNode, source: Data, bomLength: Int) throws
         -> (ranges: [SyntaxRange], calls: [SyntaxCall], expressions: [Range<Int>], moduleNames: [Range<Int>]) {
         var ranges: [SyntaxRange] = []
         var calls: [SyntaxCall] = []
         var expressions: [Range<Int>] = []
         var moduleNames: [Range<Int>] = []
+        // A call or declaration names its identifier before the walk reaches it, keyed by the
+        // identifier's start byte, so the identifier takes that role instead of a plain one.
+        var names: [Int: SyntaxKind] = [:]
         var stack = [root]
         while let node = stack.popLast() {
             try Task.checkCancellation()
@@ -126,9 +226,12 @@ public actor SyntaxParser {
             if expressionTypes.contains(type) || isVariableExpression(node, type: type) {
                 expressions.append(span)
             }
-            if let kind = classification(type) {
+            if let kind = (type == "identifier" ? names[span.lowerBound] : nil) ?? classification(type) {
                 ranges.append(SyntaxRange(range: span, kind: kind))
                 continue
+            }
+            if let named = nameRole(of: node, type: type, source: source, bomLength: bomLength) {
+                names[named.start] = named.kind
             }
             if type == "module_call", let call = moduleCall(node, callSpan: span, bomLength: bomLength) {
                 calls.append(call)
@@ -223,6 +326,42 @@ public actor SyntaxParser {
         "unary_expression", "undef",
     ]
 
+    /// The role of the identifier a call or declaration names, if `node` is one.
+    private static func nameRole(of node: TSNode, type: String, source: Data, bomLength: Int)
+        -> (start: Int, kind: SyntaxKind)? {
+        let builtins: Set<String>
+        switch type {
+        case "module_call": builtins = builtinModules
+        case "function_call": builtins = builtinFunctions
+        case "module_item", "function_item": builtins = []
+        default: return nil
+        }
+        let name = ts_node_child_by_field_name(node, "name", 4)
+        guard !ts_node_is_null(name), String(cString: ts_node_type(name)) == "identifier" else { return nil }
+        let range = byteRange(name, adding: bomLength)
+        guard range.upperBound <= source.count else { return nil }
+        if type == "module_item" || type == "function_item" { return (range.lowerBound, .declaration) }
+        let text = String(decoding: source.subdata(in: range), as: UTF8.self)
+        return (range.lowerBound, builtins.contains(text) ? .builtinCall : .call)
+    }
+
+    /// Module names OpenSCAD itself provides, including experimental ones such as `roof`.
+    private static let builtinModules: Set<String> = [
+        "assert", "children", "circle", "color", "cube", "cylinder", "difference", "echo", "fill", "hull",
+        "import", "intersection", "linear_extrude", "minkowski", "mirror", "multmatrix", "offset",
+        "parent_module", "polygon", "polyhedron", "projection", "render", "resize", "roof", "rotate",
+        "rotate_extrude", "scale", "sphere", "square", "surface", "text", "translate", "union",
+    ]
+
+    /// Function names OpenSCAD itself provides, including experimental ones such as `object`.
+    private static let builtinFunctions: Set<String> = [
+        "abs", "acos", "asin", "atan", "atan2", "ceil", "chr", "concat", "cos", "cross", "exp", "floor",
+        "fontmetrics", "import", "is_bool", "is_function", "is_list", "is_num", "is_object", "is_string",
+        "is_undef", "len", "ln", "log", "lookup", "max", "min", "norm", "object", "ord", "parent_module",
+        "pow", "rands", "round", "search", "sign", "sin", "sqrt", "str", "tan", "textmetrics", "version",
+        "version_num",
+    ]
+
     private static func byteRange(_ node: TSNode, adding shift: Int) -> Range<Int> {
         (Int(ts_node_start_byte(node)) + shift)..<(Int(ts_node_end_byte(node)) + shift)
     }
@@ -233,6 +372,8 @@ public actor SyntaxParser {
         case "string", "include_path": .string
         case "integer", "float": .number
         case "identifier": .identifier
+        case "special_variable": .specialVariable
+        case "modifier": .modifier
         case "include", "use", "module", "function", "let", "each", "assert",
              "if", "else", "for", "intersection_for", "true", "false", "undef", "boolean": .keyword
         default: nil

@@ -25,7 +25,16 @@ public struct ViewportGhost: Equatable, Sendable {
                 let world = operand.world * SIMD4(position, 1)
                 return SIMD3(world.x, world.y, world.z)
             })
-            indices.append(contentsOf: mesh.indices.map { base + $0 })
+            // A mirroring placement turns counterclockwise triangles clockwise. Swap two corners
+            // so the ghost stays wound outward like every other mesh the renderer shades.
+            let mirrored = simd_determinant(operand.world) < 0
+            for corner in stride(from: 0, to: mesh.indices.count - 2, by: 3) {
+                let second = base + mesh.indices[corner + 1]
+                let third = base + mesh.indices[corner + 2]
+                indices.append(base + mesh.indices[corner])
+                indices.append(mirrored ? third : second)
+                indices.append(mirrored ? second : third)
+            }
         }
         mesh = indices.isEmpty ? nil : ViewportMesh(positions: positions, indices: indices)
         self.omitted = omitted

@@ -4,6 +4,13 @@ import ScadrettoCore
 import ScadrettoSyntax
 import ScadrettoViewport
 
+/// Source editor commands the Edit menu sends to the focused source text view.
+@MainActor @objc protocol SourceEditingActions {
+    func shiftRight(_ sender: Any?)
+    func shiftLeft(_ sender: Any?)
+    func commentSelection(_ sender: Any?)
+}
+
 struct ConstellationMarker {
     let id: UInt32
     let point: SIMD3<Double>?
@@ -12,19 +19,62 @@ struct ConstellationMarker {
 }
 
 final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSplitViewDelegate, NSToolbarDelegate {
-    private static let minimumPaneWidths: [CGFloat] = [310, 240, 200]
+    private static let minimumPaneWidths = DocumentWindowLayout.minimumPaneWidths
+    static let wrapsLinesKey = "editorWrapsLines"
+    static let fontSizeKey = "editorFontSize"
+    static let defaultFontSize: CGFloat = 14
+    static let fontSizeRange: ClosedRange<CGFloat> = 8...32
+
+    /// Whether the editor wraps long lines at the pane width instead of
+    /// scrolling horizontally. Shared by every window of the document.
+    var wrapsLines = false {
+        didSet { if wrapsLines != oldValue { applyWrapping() } }
+    }
+
+    /// The editor's monospaced point size, shared by every window.
+    var fontSize = SourceWindowController.defaultFontSize {
+        didSet { if fontSize != oldValue { applyFont() } }
+    }
+
+    private static var storedFontSize: CGFloat {
+        let stored = UserDefaults.standard.object(forKey: fontSizeKey) as? NSNumber
+        let value = stored.map { CGFloat($0.doubleValue) } ?? defaultFontSize
+        return min(max(value, fontSizeRange.lowerBound), fontSizeRange.upperBound)
+    }
 
     private weak var sourceDocument: ScadrettoDocument?
     private let editor = SourceTextView(usingTextLayoutManager: false)
     private let scroll = NSScrollView()
     private let split = NSSplitView()
-    private let status = NSTextField(labelWithString: "")
+    /// The bottom bar: caret position, the file's encoding and line endings, and its syntax errors.
+    private let status = NSStackView()
+    private let caretStatus = NSTextField(labelWithString: "")
+    private let formatStatus = NSTextField(labelWithString: "")
+    private let syntaxStatus = NSButton(title: "", target: nil, action: nil)
+    /// Syntax error ranges of the shown revision, in text offsets, for Next Syntax Error.
+    private var syntaxErrorRanges: [NSRange] = []
+    private var syntaxUnavailable = false
+    private var formatCache: (revision: UInt64, text: String)?
+    /// Counting characters for the caret column stops here; a longer prefix counts UTF-16 units.
+    private static let columnCountLimit = 10_000
     private let parser = SyntaxParser()
     private var parseTask: Task<Void, Never>?
     private var snapshot: SourceSnapshot?
     private var mirroring = false
     private var ruler: LineRuler?
     private var didResetInitialScroll = false
+    /// The indentation step of the text at one revision, found when a command first needs it.
+    private var indentUnitCache: (revision: UInt64, unit: String)?
+    /// Numeric literal ranges of one revision's syntax, found when a scrub first needs them.
+    private var numberRangeCache: (revision: UInt64, ranges: [NSRange])?
+    /// Syntax colors of one revision, as text runs, and the characters already painted with
+    /// them. Painting runs only where the editor shows text keeps each keystroke's main-thread
+    /// work to a screenful in any size of file; lines scrolled into view are painted then.
+    private var syntaxPaint: (revision: UInt64, runs: [SyntaxRun], painted: IndexSet)?
+    private var paintObservers: [any NSObjectProtocol] = []
+    /// The first layout gives the panes their starting widths; later ones keep the user's.
+    private var didApplyInitialPaneWidths = false
+    private var layoutObservers: [any NSObjectProtocol] = []
     private struct SourceRelationship {
         let scene: UUID
         let token: NSRange
@@ -59,16 +109,20 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         windowNumber = (document.windowControllers.compactMap { ($0 as? SourceWindowController)?.windowNumber }
             .max() ?? 0) + 1
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1120, height: 690),
+            contentRect: NSRect(origin: .zero, size: DocumentWindowLayout.contentSize()),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         super.init(window: window)
         window.toolbar = makeToolbar()
-        window.minSize = NSSize(width: 780, height: 390)
-        window.center()
+        window.minSize = DocumentWindowLayout.minimumWindowSize
+        DocumentWindowLayout.place(window)
         configureEditor()
+        wrapsLines = UserDefaults.standard.bool(forKey: Self.wrapsLinesKey)
+        fontSize = Self.storedFontSize
+        applyWrapping()
+        applyFont()
 
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
@@ -82,9 +136,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         scroll.verticalRulerView = ruler
         self.ruler = ruler
 
-        status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        status.textColor = .secondaryLabelColor
-        status.setAccessibilityIdentifier("statusArea")
+        configureStatusBar()
         let content = NSView()
         window.contentView = content
         split.isVertical = true
@@ -115,7 +167,9 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         ])
         window.initialFirstResponder = editor
         window.acceptsMouseMovedEvents = true
+        observeScrollingForSyntax()
         previewWorkspace.viewport?.onOverlayGeometryChange = { [weak self] in self?.updateConstellation() }
+        observeLayout(of: window)
     }
 
     required init?(coder: NSCoder) {
@@ -235,6 +289,41 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         resetSourceScroll()
     }
 
+    /// Remembers the size and pane widths the user leaves this window with, for the next window.
+    private func observeLayout(of window: NSWindow) {
+        let center = NotificationCenter.default
+        layoutObservers.append(center.addObserver(
+            forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.rememberLayout() } })
+        layoutObservers.append(center.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.rememberLayout()
+                self.layoutObservers.forEach(NotificationCenter.default.removeObserver)
+                self.layoutObservers.removeAll()
+            }
+        })
+    }
+
+    private func rememberLayout(includingWindow: Bool = true) {
+        guard didApplyInitialPaneWidths, let window else { return }
+        // A full-screen window's size describes the screen, not a size to open the next one at.
+        let size = includingWindow && !window.styleMask.contains(.fullScreen)
+            ? window.contentRect(forFrameRect: window.frame).size : nil
+        DocumentWindowLayout.remember(contentSize: size, panes: .init(source: scroll.frame.width,
+                                                                      sidebar: previewWorkspace.sidebar.frame.width))
+    }
+
+    /// The `didResizeSubviewsNotification` key AppKit adds only when the user drags a divider.
+    private static let draggedDividerKey = "NSSplitViewDividerIndex"
+
+    func splitViewDidResizeSubviews(_ notification: Notification) {
+        guard notification.userInfo?[Self.draggedDividerKey] != nil else { return }
+        rememberLayout(includingWindow: false)
+    }
+
     // Keep pane width limits in the split view delegate so Auto Layout cannot undo divider drags.
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat,
                    ofSubviewAt dividerIndex: Int) -> CGFloat {
@@ -260,6 +349,12 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
         let source = scroll
         let inspector = previewWorkspace.sidebar
+        if !didApplyInitialPaneWidths {
+            didApplyInitialPaneWidths = true
+            let widths = DocumentWindowLayout.initialPaneWidths(forAvailableWidth: availableWidth)
+            source.frame.size.width = widths.source
+            inspector.frame.size.width = widths.sidebar
+        }
         let minimumSource = Self.minimumPaneWidths[0]
         let minimumInspector = Self.minimumPaneWidths[2]
         let sourceExtra = max(0, source.frame.width - minimumSource)
@@ -311,6 +406,27 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
             self?.commitComposedText()
             self?.onCompositionFinished?()
         }
+    }
+
+    private func applyWrapping() {
+        editor.textContainer?.widthTracksTextView = wrapsLines
+        editor.isHorizontallyResizable = !wrapsLines
+        scroll.hasHorizontalScroller = !wrapsLines
+        editor.textContainer?.containerSize = wrapsLines
+            ? NSSize(width: max(scroll.contentView.bounds.width, 1), height: .greatestFiniteMagnitude)
+            : editor.maxSize
+        if let container = editor.textContainer {
+            editor.layoutManager?.ensureLayout(for: container)
+        }
+        editor.needsDisplay = true
+        ruler?.needsDisplay = true
+    }
+
+    private func applyFont() {
+        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        editor.font = font
+        editor.typingAttributes = [.font: font, .foregroundColor: NSColor.textColor]
+        ruler?.needsDisplay = true
     }
 
     /// Shows the document's text. Without a selection, as for an edit made in another window of
@@ -393,13 +509,182 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         if !mirroring && !editor.updatingComposition && !editor.hasMarkedText() {
             sourceDocument?.endTypingGroup()
         }
+        refreshStatus()
+    }
+
+    private func configureStatusBar() {
+        status.orientation = .horizontal
+        status.spacing = 14
+        status.alignment = .centerY
+        status.setAccessibilityElement(true)
+        status.setAccessibilityRole(.group)
+        status.setAccessibilityLabel("Status")
+        status.setAccessibilityIdentifier("statusArea")
+        for label in [caretStatus, formatStatus] {
+            label.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+            label.textColor = .secondaryLabelColor
+            label.lineBreakMode = .byTruncatingTail
+            status.addArrangedSubview(label)
+        }
+        caretStatus.setAccessibilityIdentifier("caretStatus")
+        formatStatus.setAccessibilityIdentifier("formatStatus")
+        syntaxStatus.bezelStyle = .inline
+        syntaxStatus.controlSize = .small
+        syntaxStatus.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+        syntaxStatus.imagePosition = .imageLeading
+        syntaxStatus.contentTintColor = .systemRed
+        syntaxStatus.target = self
+        syntaxStatus.action = #selector(jumpToNextSyntaxError(_:))
+        syntaxStatus.toolTip = "Go to the next syntax error (⌘')"
+        syntaxStatus.setAccessibilityIdentifier("syntaxErrors")
+        syntaxStatus.isHidden = true
+        status.addArrangedSubview(syntaxStatus)
+        status.detachesHiddenViews = true
+    }
+
+    /// Shows where the caret is, how much is selected, the encoding and line endings saving
+    /// keeps, and the syntax error count.
+    private func refreshStatus() {
+        let text = editor.string as NSString
+        let selection = editor.selectedRange()
+        if let buffer = snapshot?.buffer, NSMaxRange(selection) <= text.length {
+            let lineStart = text.lineRange(for: NSRange(location: selection.location, length: 0)).location
+            let prefix = selection.location - lineStart
+            let column = prefix > Self.columnCountLimit ? prefix
+                : text.substring(with: NSRange(location: lineStart, length: prefix)).count
+            var caret = "Ln \(buffer.lineNumber(atUTF16Offset: selection.location)), Col \(column + 1)"
+            if selection.length > 0 {
+                let count = selection.length > Self.columnCountLimit ? selection.length
+                    : text.substring(with: selection).count
+                caret += " · \(count) selected"
+            }
+            if caretStatus.stringValue != caret { caretStatus.stringValue = caret }
+        }
+        if let snapshot {
+            if formatCache?.revision != snapshot.revision {
+                var format = snapshot.buffer.bomLength > 0 ? "UTF-8 with BOM" : "UTF-8"
+                if let endings = snapshot.buffer.lineEndingStyle { format += " · \(endings.rawValue)" }
+                formatCache = (snapshot.revision, format)
+            }
+            let format = syntaxUnavailable ? "Syntax highlighting unavailable" : formatCache?.text ?? ""
+            if formatStatus.stringValue != format { formatStatus.stringValue = format }
+        }
+        let errors = syntaxErrorRanges.count
+        syntaxStatus.isHidden = errors == 0
+        syntaxStatus.title = errors == 1 ? "1 syntax error" : "\(errors) syntax errors"
+        syntaxStatus.setAccessibilityLabel(syntaxStatus.title + ". Go to the next one.")
+    }
+
+    /// Selects the first syntax error after the caret, wrapping to the first in the file.
+    @objc func jumpToNextSyntaxError(_ sender: Any?) {
+        guard !syntaxErrorRanges.isEmpty, !isComposing else { return NSSound.beep() }
+        let caret = NSMaxRange(editor.selectedRange())
+        let next = syntaxErrorRanges.first { $0.location >= caret && $0 != editor.selectedRange() }
+            ?? syntaxErrorRanges[0]
+        guard NSMaxRange(next) <= (editor.string as NSString).length else { return }
+        window?.makeFirstResponder(editor)
+        editor.setSelectedRange(next)
+        editor.scrollRangeToVisible(next)
+        editor.showFindIndicator(for: next)
+    }
+
+    @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(jumpToNextSyntaxError(_:)) { return !syntaxErrorRanges.isEmpty }
+        return true
     }
 
     func finishComposition() {
         if editor.hasMarkedText() { editor.unmarkText() }
     }
 
+    /// The indentation step the document already uses, for Return, Tab and the line commands.
+    fileprivate var indentUnit: String {
+        guard let snapshot else { return EditorCommands.defaultIndentUnit }
+        if let cache = indentUnitCache, cache.revision == snapshot.revision { return cache.unit }
+        let unit = EditorCommands.indentUnit(for: snapshot.buffer.displayText)
+        indentUnitCache = (snapshot.revision, unit)
+        return unit
+    }
+
+    /// Applies an editor command as one transaction and shows its resulting selection. Without
+    /// a change, beeps.
+    fileprivate func perform(_ change: EditorChange?, label: String, coalescing: Bool = false) {
+        guard let change, !change.ranges.isEmpty, let sourceDocument else {
+            NSSound.beep()
+            return
+        }
+        guard sourceDocument.changeText(change.ranges, replacements: change.replacements, coalescing: coalescing,
+                                        from: self, label: label) else { return }
+        // Setting an unchanged selection would still end the typing group.
+        if editor.selectedRange() != change.selection { editor.setSelectedRange(change.selection) }
+        editor.scrollRangeToVisible(change.selection)
+    }
+
+    /// Asks for a line number and selects that line.
+    @objc func goToLine(_ sender: Any?) {
+        guard let window, window.attachedSheet == nil, let snapshot, !isComposing else { return }
+        let buffer = snapshot.buffer
+        let lines = buffer.lineCount
+        let alert = NSAlert()
+        alert.messageText = "Go to Line"
+        alert.informativeText = lines == 1 ? "This document has one line." : "Enter a line number from 1 to \(lines)."
+        let field = NSTextField(string: String(buffer.lineNumber(atUTF16Offset: editor.selectedRange().location)))
+        field.frame = NSRect(x: 0, y: 0, width: 220, height: 24)
+        field.placeholderString = "Line number"
+        field.setAccessibilityIdentifier("goToLineField")
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Go")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            guard let line = Int(field.stringValue.trimmingCharacters(in: .whitespaces)) else {
+                NSSound.beep()
+                return
+            }
+            selectLine(line)
+        }
+    }
+
+    /// Selects a 1-based display line without its separator, clamped to the text as it is now:
+    /// another window of the document can change it while the sheet is open.
+    private func selectLine(_ line: Int) {
+        guard let buffer = snapshot?.buffer,
+              let range = buffer.lineRange(atLine: min(max(line, 1), buffer.lineCount)) else { return }
+        editor.setSelectedRange(range)
+        editor.scrollRangeToVisible(range)
+        window?.makeFirstResponder(editor)
+        editor.showFindIndicator(for: range)
+    }
+
     var isComposing: Bool { editor.hasMarkedText() }
+
+    /// The UTF-16 ranges of the numeric literals in the shown text, or none while its syntax
+    /// belongs to another revision.
+    fileprivate var numberRanges: [NSRange] {
+        guard let snapshot, let syntax = currentSyntax, syntax.revision == snapshot.revision else { return [] }
+        if let cache = numberRangeCache, cache.revision == snapshot.revision { return cache.ranges }
+        let ranges = syntax.ranges.compactMap { entry -> NSRange? in
+            guard entry.kind == .number else { return nil }
+            return try? snapshot.buffer.textRange(for: entry.range)
+        }
+        numberRangeCache = (snapshot.revision, ranges)
+        return ranges
+    }
+
+    fileprivate func beginScrub() {
+        sourceDocument?.beginSourceGesture(label: "Change Number")
+    }
+
+    /// Writes one step of a scrub. False when the document refused it.
+    fileprivate func scrub(_ range: NSRange, to text: String) -> Bool {
+        sourceDocument?.changeText([range], replacements: [text], coalescing: false, from: self,
+                                   label: "Change Number") ?? false
+    }
+
+    fileprivate func endScrub() {
+        sourceDocument?.endSourceGesture()
+    }
     /// Called after composed text reaches the document, or after the composition is cancelled.
     var onCompositionFinished: (() -> Void)?
 
@@ -663,57 +948,288 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         parseTask = Task { [weak self] in
             do {
                 let syntax = try await parser.parse(snapshot)
+                // A newer edit makes this revision's conversion wasted work, so skip it.
+                guard !Task.isCancelled, self?.snapshot?.revision == syntax.revision else { return }
+                let buffer = snapshot.buffer
+                let (paint, errorRanges) = await Task.detached(priority: .userInitiated) {
+                    // Error ranges keep zero-length entries, such as a missing semicolon, which
+                    // draw nothing but still count for the status bar and Next Syntax Error.
+                    (syntax.paintRuns(in: buffer), syntax.ranges.compactMap { entry in
+                        entry.kind == .error ? (try? buffer.textRange(for: entry.range)) : nil
+                    })
+                }.value
                 guard let self, !Task.isCancelled, self.snapshot?.revision == syntax.revision else { return }
                 currentSyntax = syntax
-                paint(syntax, with: snapshot.buffer)
+                syntaxPaint = (syntax.revision, paint.runs, IndexSet())
+                paintVisibleSyntax()
+                syntaxUnavailable = false
+                syntaxErrorRanges = errorRanges
+                refreshStatus()
                 onSyntaxReady?()
             } catch {
                 guard !Task.isCancelled, self?.snapshot?.revision == snapshot.revision else { return }
-                self?.status.stringValue = "Syntax highlighting unavailable"
+                self?.syntaxUnavailable = true
+                self?.refreshStatus()
             }
         }
     }
 
-    private func paint(_ syntax: SyntaxSnapshot, with buffer: SourceBuffer) {
-        guard !editor.hasMarkedText(), let layout = editor.layoutManager else { return }
-        let totalRange = NSRange(location: 0, length: buffer.utf16Length)
-        layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: totalRange)
-        layout.removeTemporaryAttribute(.underlineStyle, forCharacterRange: totalRange)
-        layout.removeTemporaryAttribute(.underlineColor, forCharacterRange: totalRange)
-
-        var errors = 0
-        for entry in syntax.ranges {
-            if entry.kind == .error { errors += 1 }
-            guard let range = try? buffer.textRange(for: entry.range), range.length > 0 else { continue }
-            switch entry.kind {
-            case .comment:
-                layout.addTemporaryAttribute(.foregroundColor, value: NSColor.secondaryLabelColor,
-                                             forCharacterRange: range)
-            case .string:
-                layout.addTemporaryAttribute(.foregroundColor, value: NSColor.systemBrown,
-                                             forCharacterRange: range)
-            case .number:
-                layout.addTemporaryAttribute(.foregroundColor, value: NSColor.systemBlue,
-                                             forCharacterRange: range)
-            case .keyword:
-                layout.addTemporaryAttribute(.foregroundColor, value: NSColor.systemPurple,
-                                             forCharacterRange: range)
-            case .error:
-                layout.addTemporaryAttributes([
-                    .underlineStyle: NSUnderlineStyle.single.rawValue,
-                    .underlineColor: NSColor.systemRed,
-                ], forCharacterRange: range)
-            case .identifier:
-                break
+    /// Paints the current revision's syntax colors over the shown lines and a screenful above and
+    /// below them, leaving lines painted for this revision alone.
+    private func paintVisibleSyntax() {
+        guard var paint = syntaxPaint, paint.revision == snapshot?.revision, !editor.hasMarkedText(),
+              let layout = editor.layoutManager, let container = editor.textContainer,
+              let length = editor.textStorage?.length else { return }
+        let began = CACurrentMediaTime()
+        let visible = editor.visibleRect
+        let origin = editor.textContainerOrigin
+        let area = CGRect(x: 0, y: visible.minY - origin.y - visible.height, width: container.size.width,
+                          height: visible.height * 3)
+        let glyphs = layout.glyphRange(forBoundingRect: area, in: container)
+        let characters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let wanted = NSIntersectionRange(characters, NSRange(location: 0, length: length))
+        guard let span = Range(wanted) else { return }
+        let missing = IndexSet(integersIn: span).subtracting(paint.painted)
+        guard !missing.isEmpty else { return }
+        var painted = 0
+        for gap in missing.rangeView {
+            let range = NSRange(location: gap.lowerBound, length: gap.count)
+            layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
+            layout.removeTemporaryAttribute(.underlineStyle, forCharacterRange: range)
+            layout.removeTemporaryAttribute(.underlineColor, forCharacterRange: range)
+            for run in SyntaxRun.runs(paint.runs, clippedTo: range) {
+                painted += 1
+                if run.kind == .error {
+                    layout.addTemporaryAttributes([
+                        .underlineStyle: NSUnderlineStyle.single.rawValue,
+                        .underlineColor: NSColor.systemRed,
+                    ], forCharacterRange: run.range)
+                } else if let color = SyntaxTheme.color(for: run.kind) {
+                    layout.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: run.range)
+                }
             }
         }
-        status.stringValue = errors == 0 ? "UTF-8" : "\(errors) syntax \(errors == 1 ? "error" : "errors")"
+        paint.painted.formUnion(missing)
+        syntaxPaint = paint
+        TimingLog.record("syntaxPaint", ["ms": (CACurrentMediaTime() - began) * 1_000, "runs": painted,
+                                         "revision": paint.revision])
+    }
+
+    /// Lines scrolled or resized into view are painted when they appear.
+    private func observeScrollingForSyntax() {
+        let clip = scroll.contentView
+        clip.postsBoundsChangedNotifications = true
+        clip.postsFrameChangedNotifications = true
+        for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
+            paintObservers.append(NotificationCenter.default.addObserver(forName: name, object: clip, queue: .main) {
+                [weak self] _ in MainActor.assumeIsolated { self?.paintVisibleSyntax() }
+            })
+        }
+        paintObservers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.paintObservers.forEach(NotificationCenter.default.removeObserver)
+                self.paintObservers.removeAll()
+            }
+        })
     }
 }
 
-private final class SourceTextView: NSTextView {
+private final class SourceTextView: NSTextView, SourceEditingActions {
     private(set) var updatingComposition = false
     var onCompositionEnd: (() -> Void)?
+
+    private var controller: SourceWindowController? { delegate as? SourceWindowController }
+
+    /// Commands that act on the text, rather than on marked text the input system still owns.
+    /// A number scrub owns the text too: a command during the drag would join its undo group.
+    private var acceptsCommands: Bool { isEditable && !hasMarkedText() && controller != nil && scrub == nil }
+
+    override func insertNewline(_ sender: Any?) {
+        guard acceptsCommands, let controller else { return super.insertNewline(sender) }
+        controller.perform(EditorCommands.newline(in: string, selection: selectedRange(), unit: controller.indentUnit),
+                           label: "Typing")
+    }
+
+    override func insertTab(_ sender: Any?) {
+        guard acceptsCommands, let controller else { return super.insertTab(sender) }
+        controller.perform(EditorCommands.tab(in: string, selection: selectedRange(), unit: controller.indentUnit),
+                           label: "Typing", coalescing: true)
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        guard acceptsCommands else { return super.insertBacktab(sender) }
+        shiftLeft(sender)
+    }
+
+    @objc func shiftRight(_ sender: Any?) {
+        guard acceptsCommands, let controller else { return NSSound.beep() }
+        controller.perform(EditorCommands.shiftRight(in: string, selection: selectedRange(), unit: controller.indentUnit),
+                           label: "Shift Right")
+    }
+
+    @objc func shiftLeft(_ sender: Any?) {
+        guard acceptsCommands, let controller else { return NSSound.beep() }
+        controller.perform(EditorCommands.shiftLeft(in: string, selection: selectedRange(), unit: controller.indentUnit),
+                           label: "Shift Left")
+    }
+
+    @objc func commentSelection(_ sender: Any?) {
+        guard acceptsCommands, let controller else { return NSSound.beep() }
+        controller.perform(EditorCommands.toggleComment(in: string, selection: selectedRange()),
+                           label: "Comment Selection")
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(shiftRight(_:)), #selector(shiftLeft(_:)), #selector(commentSelection(_:)):
+            acceptsCommands
+        default:
+            super.validateUserInterfaceItem(item)
+        }
+    }
+
+    /// A Command-drag that scrubs a numeric literal: its current range and text, and the value
+    /// and pointer position the current precision started from.
+    private struct Scrub {
+        var range: NSRange
+        var text: String
+        var model: NumberScrub
+        var origin: CGFloat
+        var precision: NumberScrub.Precision
+    }
+
+    private var scrub: Scrub?
+    /// The literal Command-hover marks as scrubbable.
+    private var scrubbable: NSRange?
+    private static let scrubbableHighlight = NSColor.controlAccentColor.withAlphaComponent(0.22)
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.modifierFlags.contains(.command), isEditable, !hasMarkedText(), let controller,
+              let range = numberRange(at: event.locationInWindow) else { return super.mouseDown(with: event) }
+        let text = (string as NSString).substring(with: range)
+        guard let model = NumberScrub(literal: text, allowsNegative: !followsMinusSign(range)) else {
+            return super.mouseDown(with: event)
+        }
+        markScrubbable(nil)
+        controller.beginScrub()
+        scrub = Scrub(range: range, text: text, model: model, origin: convert(event.locationInWindow, from: nil).x,
+                      precision: Self.precision(of: event.modifierFlags))
+        setSelectedRange(range)
+        NSCursor.resizeLeftRight.set()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard var scrub else { return super.mouseDragged(with: event) }
+        NSCursor.resizeLeftRight.set()
+        let x = convert(event.locationInWindow, from: nil).x
+        let precision = Self.precision(of: event.modifierFlags)
+        // A new precision steps on from the value already written, so it does not jump.
+        if precision != scrub.precision,
+           let rebased = NumberScrub(literal: scrub.text, allowsNegative: scrub.model.allowsNegative) {
+            scrub.model = rebased
+            scrub.origin = x
+            scrub.precision = precision
+        }
+        let text = scrub.model.text(afterDragOf: x - scrub.origin, precision: precision)
+        if Double(text) != Double(scrub.text) {
+            // Another change, such as a reload from disk, ends the scrub rather than writing
+            // over it.
+            let current = string as NSString
+            guard NSMaxRange(scrub.range) <= current.length, current.substring(with: scrub.range) == scrub.text,
+                  controller?.scrub(scrub.range, to: text) == true else { return endScrub() }
+            scrub.range.length = text.utf16.count
+            scrub.text = text
+            setSelectedRange(scrub.range)
+        }
+        self.scrub = scrub
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard scrub != nil else { return super.mouseUp(with: event) }
+        endScrub()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // Typing during a scrub would interleave its own undo group with the scrub's.
+        guard scrub == nil else { return }
+        super.keyDown(with: event)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        // A closing window gets no mouse-up, so its scrub ends here.
+        if newWindow == nil, scrub != nil { endScrub() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        updateScrubbable(at: event.locationInWindow, modifiers: event.modifierFlags)
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        guard let window else { return }
+        updateScrubbable(at: window.mouseLocationOutsideOfEventStream, modifiers: event.modifierFlags)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        guard scrub != nil || scrubbable != nil else { return super.cursorUpdate(with: event) }
+        NSCursor.resizeLeftRight.set()
+    }
+
+    private func endScrub() {
+        scrub = nil
+        controller?.endScrub()
+    }
+
+    private static func precision(of modifiers: NSEvent.ModifierFlags) -> NumberScrub.Precision {
+        if modifiers.contains(.shift) { return .coarse }
+        return modifiers.contains(.option) ? .fine : .normal
+    }
+
+    /// Marks the literal under the pointer while Command is held, so it reads as draggable.
+    private func updateScrubbable(at windowPoint: NSPoint, modifiers: NSEvent.ModifierFlags) {
+        let range = scrub == nil && modifiers.contains(.command) && isEditable && !hasMarkedText()
+            ? numberRange(at: windowPoint) : nil
+        markScrubbable(range)
+        if range != nil { NSCursor.resizeLeftRight.set() }
+    }
+
+    private func markScrubbable(_ range: NSRange?) {
+        guard range != scrubbable, let layout = layoutManager else { return }
+        if let scrubbable, NSMaxRange(scrubbable) <= (string as NSString).length {
+            layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: scrubbable)
+        }
+        if let range {
+            layout.addTemporaryAttribute(.backgroundColor, value: Self.scrubbableHighlight, forCharacterRange: range)
+        }
+        scrubbable = range
+    }
+
+    /// The numeric literal drawn under a window point, if any.
+    private func numberRange(at windowPoint: NSPoint) -> NSRange? {
+        guard let controller, let layout = layoutManager, let container = textContainer else { return nil }
+        let point = convert(windowPoint, from: nil)
+        guard visibleRect.contains(point) else { return nil }
+        let inContainer = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layout.glyphIndex(for: inContainer, in: container, fractionOfDistanceThroughGlyph: nil)
+        guard glyph < layout.numberOfGlyphs,
+              layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+                  .contains(inContainer) else { return nil }
+        let index = layout.characterIndexForGlyph(at: glyph)
+        return controller.numberRanges.first { NSLocationInRange(index, $0) }
+    }
+
+    /// Whether a minus sign comes right before the literal, apart from spaces.
+    private func followsMinusSign(_ range: NSRange) -> Bool {
+        let text = string as NSString
+        var index = range.location - 1
+        while index >= 0, text.character(at: index) == 0x20 { index -= 1 }
+        return index >= 0 && text.character(at: index) == 0x2D
+    }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         updatingComposition = true
@@ -722,6 +1238,16 @@ private final class SourceTextView: NSTextView {
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
+        // A typed closing brace that starts its line moves out to the block's indentation. Only a
+        // key press counts: a pasted, dropped or service-inserted brace goes in as it is.
+        if acceptsCommands, replacementRange.location == NSNotFound, (string as? String) == "}",
+           let event = NSApp.currentEvent, event.type == .keyDown, event.characters == "}",
+           event.modifierFlags.intersection([.command, .control]).isEmpty, let controller,
+           let change = EditorCommands.closingBrace(in: self.string, selection: selectedRange(),
+                                                    unit: controller.indentUnit) {
+            controller.perform(change, label: "Typing", coalescing: true)
+            return
+        }
         let wasComposing = hasMarkedText()
         if wasComposing { updatingComposition = true }
         super.insertText(string, replacementRange: replacementRange)

@@ -67,10 +67,15 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     private var saving = false
     /// An autosave held back by composition or a pending conflict, to retry once it clears.
     private var autosaveDeferred = false
+    /// A source gesture in progress, such as scrubbing a number in the editor. Its edits share
+    /// one undo step named by the label, and the preview waits for a pause in them. The step's
+    /// undo group opens with the first edit, because an empty group would still be an undo item.
+    private var sourceGesture: (label: String, opened: Bool)?
     /// A disk check waits for a running save or text composition to finish.
     private var diskCheckPending = false
     private var diskWindows: [NSWindowController] = []
     private var statisticsWindow: ModelStatisticsWindowController?
+    private var workerLogWindow: WorkerLogWindowController?
     private var activation: (any NSObjectProtocol)?
     private var dependencyEdits: (any NSObjectProtocol)?
     /// Included and used files of the latest outcome, by resolved path.
@@ -173,6 +178,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             }
             refreshInspector()
             if case .outcome(let outcome, _) = phase { noteDependencies(of: outcome.result) }
+            // Through the property: the local `preview` would retain itself through this closure.
+            if let preview = self.preview { workerLogWindow?.show(log: preview.log, truncated: preview.logTruncated) }
             if let statisticsWindow, case .outcome(let outcome, let geometry) = phase {
                 let scene = outcome.result.scene
                 statisticsWindow.update(stats: geometry?.statistics,
@@ -538,6 +545,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     /// Replaces the whole text as a new starting point: no undo history, selection or edit that
     /// pointed into the old text survives.
     private func replaceSource(with buffer: SourceBuffer) throws {
+        endSourceGesture()
         try source.reload(buffer)
         featureSelection = nil
         activeEdit = nil
@@ -553,9 +561,12 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         history.removeAllActions()
     }
 
+    /// Applies a text change from a window as one undo step, named `label` or after the kind of
+    /// change. Returns whether the change reached the document.
+    @discardableResult
     func changeText(_ ranges: [NSRange], replacements: [String], coalescing: Bool,
-                    from window: SourceWindowController) {
-        guard ranges.count == replacements.count, let first = ranges.first else { return }
+                    from window: SourceWindowController, label: String? = nil) -> Bool {
+        guard ranges.count == replacements.count, let first = ranges.first else { return false }
         // Text composed in another window is committed first. The ranges here were measured
         // against the text before it, so this keystroke is dropped rather than misplaced.
         let composing = windows.filter { $0 !== window && $0.isComposing }
@@ -563,7 +574,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             for other in composing { other.finishComposition() }
             NSSound.beep()
             window.show(source.snapshot, selecting: nil)
-            return
+            return false
         }
         do {
             let edits = try zip(ranges, replacements).map {
@@ -574,10 +585,12 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             // ranges; the caret belongs after the replacement that starts last.
             let selection = TextReplacement.caret(afterReplacing: ranges, with: replacements)
                 ?? NSRange(location: first.location, length: 0)
-            try commit(edits, label: groupsTyping ? "Typing" : "Edit Source",
+            try commit(edits, label: label ?? (groupsTyping ? "Typing" : "Edit Source"),
                        selection: selection, in: window, coalescingFrom: groupsTyping ? first.location : nil)
+            return true
         } catch {
             presentError(error)
+            return false
         }
     }
 
@@ -606,6 +619,10 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             let manager = history
             if !manager.isUndoing && !manager.isRedoing {
                 record(.changeDone)
+                if sourceGesture?.opened == false {
+                    manager.beginUndoGrouping()
+                    sourceGesture?.opened = true
+                }
                 if location == nil || typingEnd != location {
                     endTypingGroup()
                     manager.beginUndoGrouping()
@@ -644,10 +661,29 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             other.show(snapshot, selecting: other === acting ? selection : nil, patch: patch)
         }
         showEdited()
-        preview?.schedule(snapshot, fileURL: fileURL, immediate: location == nil)
+        preview?.schedule(snapshot, fileURL: fileURL, immediate: location == nil && sourceGesture == nil)
         TimingLog.record("commit", at: mutated, [
             "revision": snapshot.revision, "label": label, "handlingMs": (CACurrentMediaTime() - began) * 1_000,
         ])
+    }
+
+    /// Starts a gesture whose edits, through `changeText`, form one undo step.
+    func beginSourceGesture(label: String) {
+        guard sourceGesture == nil else { return }
+        endTypingGroup()
+        sourceGesture = (label, false)
+    }
+
+    /// Ends the gesture's undo step and evaluates its final text at once. A gesture that changed
+    /// nothing leaves no undo step.
+    func endSourceGesture() {
+        guard let gesture = sourceGesture else { return }
+        sourceGesture = nil
+        // Reverting or reloading clears the history, open group included.
+        guard gesture.opened, history.groupingLevel > 0 else { return }
+        history.setActionName(gesture.label)
+        history.endUndoGrouping()
+        preview?.schedule(source.snapshot, fileURL: fileURL, immediate: true)
     }
 
     func endTypingGroup() {
@@ -1038,6 +1074,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     }
 
     @IBAction func undoSource(_ sender: Any?) {
+        // Undo inside a gesture's open group would raise, so it waits for the gesture to end.
+        guard sourceGesture == nil else { return }
         finishComposition()
         endTypingGroup()
         guard history.canUndo else { return }
@@ -1046,6 +1084,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
     }
 
     @IBAction func redoSource(_ sender: Any?) {
+        guard sourceGesture == nil else { return }
         finishComposition()
         endTypingGroup()
         guard history.canRedo else { return }
@@ -1067,6 +1106,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             case #selector(toggleOrthographic(_:)): menu.state = viewport.orthographic ? .on : .off
             case #selector(toggleEdges(_:)): menu.state = viewport.showsEdges ? .on : .off
             case #selector(toggleAxes(_:)): menu.state = viewport.showsAxes ? .on : .off
+            case #selector(toggleGrid(_:)): menu.state = viewport.showsGrid ? .on : .off
             case #selector(toggleOrbitPan(_:)): menu.state = viewport.swapsOrbitAndPan ? .on : .off
             case #selector(setDragSnap(_:)): menu.state = (menu.representedObject as? Double) == viewport.dragSnapIncrement ? .on : .off
             case #selector(toggleConstellation(_:)): menu.state = keyEditor?.isConstellationPinned == true ? .on : .off
@@ -1095,6 +1135,10 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             return viewport.canCompare && !viewport.isDraggingHandle
         }
         if item.action == #selector(exportSTL(_:)) { return canExportSTL }
+        if item.action == #selector(undoSource(_:)) || item.action == #selector(redoSource(_:)),
+           sourceGesture != nil {
+            return false
+        }
         if item.action == #selector(undoSource(_:)) {
             let typing = typingEnd != nil
             if let menu = item as? NSMenuItem {
@@ -1108,6 +1152,20 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         }
         if item.action == #selector(revertToLastSaved(_:)) {
             return fileURL != nil && (isDocumentEdited || hasUnautosavedChanges)
+        }
+        if item.action == #selector(revealInFinder(_:)) || item.action == #selector(copyFilePath(_:)) {
+            return fileURL != nil
+        }
+        if item.action == #selector(toggleWrapLines(_:)) {
+            if let menu = item as? NSMenuItem {
+                menu.state = keyEditor?.wrapsLines == true ? .on : .off
+            }
+        }
+        if item.action == #selector(setEditorFontSize(_:)) {
+            if let menu = item as? NSMenuItem, let size = menu.representedObject as? NSNumber {
+                let current = keyEditor?.fontSize ?? SourceWindowController.defaultFontSize
+                menu.state = abs(current - CGFloat(size.doubleValue)) < 0.01 ? .on : .off
+            }
         }
         return super.validateUserInterfaceItem(item)
     }
@@ -1141,7 +1199,20 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         }
     }
 
+    @IBAction func revealInFinder(_ sender: Any?) {
+        guard let url = fileURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    @IBAction func copyFilePath(_ sender: Any?) {
+        guard let url = fileURL else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(url.path, forType: .string)
+    }
+
     override func close() {
+        endSourceGesture()
         endTypingGroup()
         preview?.close()
         if let activation { NotificationCenter.default.removeObserver(activation) }
@@ -1150,6 +1221,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         diskWindows = []
         statisticsWindow?.close()
         statisticsWindow = nil
+        workerLogWindow?.close()
+        workerLogWindow = nil
         super.close()
         // Unsaved text discarded here no longer differs from the file.
         NotificationCenter.default.post(name: Self.fileTextDidChange, object: self)
@@ -1392,7 +1465,13 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         if let text = scroll.documentView as? NSTextView {
             text.isEditable = false
             text.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-            text.string = (try? SourceBuffer(bytes: bytes))?.displayText ?? String(decoding: bytes, as: UTF8.self)
+            do {
+                text.string = try SourceBuffer(bytes: bytes).displayText
+            } catch {
+                // The open path refuses invalid UTF-8; this viewer must not
+                // substitute replacement characters for bytes it cannot decode.
+                text.string = "The disk version cannot be shown: \(error.localizedDescription)"
+            }
             text.setAccessibilityLabel("Disk version of \(fileName)")
         }
         window.contentView = scroll
@@ -1511,6 +1590,13 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         }
     }
 
+    @IBAction func toggleGrid(_ sender: NSMenuItem) {
+        guard let viewport = keyEditor?.previewWorkspace.viewport else { return }
+        viewport.showsGrid.toggle()
+        sender.state = viewport.showsGrid ? .on : .off
+        UserDefaults.standard.set(viewport.showsGrid, forKey: "showsGrid")
+    }
+
     @IBAction func toggleOrbitPan(_ sender: NSMenuItem) {
         guard let viewport = keyEditor?.previewWorkspace.viewport else { return }
         viewport.swapsOrbitAndPan.toggle()
@@ -1526,13 +1612,31 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         refreshInspector()
     }
 
+    @IBAction func toggleWrapLines(_ sender: Any?) {
+        let newValue = !UserDefaults.standard.bool(forKey: SourceWindowController.wrapsLinesKey)
+        UserDefaults.standard.set(newValue, forKey: SourceWindowController.wrapsLinesKey)
+        for window in windows { window.wrapsLines = newValue }
+        if let item = sender as? NSMenuItem { item.state = newValue ? .on : .off }
+    }
+
+    @IBAction func setEditorFontSize(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem, let size = item.representedObject as? NSNumber else { return }
+        let value = min(max(CGFloat(size.doubleValue), SourceWindowController.fontSizeRange.lowerBound),
+                        SourceWindowController.fontSizeRange.upperBound)
+        UserDefaults.standard.set(Double(value), forKey: SourceWindowController.fontSizeKey)
+        for window in windows { window.fontSize = value }
+    }
+
+    /// Shows the worker's output for the latest evaluation in a window that follows later ones.
     @IBAction func showWorkerLog(_ sender: Any?) {
-        guard let window = keyEditor?.window else { return }
-        let alert = NSAlert()
-        alert.messageText = "OpenSCAD Worker Log"
-        let details = preview?.log ?? ""
-        alert.informativeText = details.isEmpty ? "The worker has no process log for this evaluation." : String(details.prefix(4096))
-        alert.beginSheetModal(for: window)
+        let window = workerLogWindow ?? WorkerLogWindowController()
+        workerLogWindow = window
+        window.window?.title = "Worker Log for \(fileName)"
+        window.show(log: preview?.log ?? "", truncated: preview?.logTruncated ?? false)
+        if workerLogWindow?.window?.isVisible != true, let main = keyEditor?.window {
+            window.window?.setFrameTopLeftPoint(NSPoint(x: main.frame.minX + 40, y: main.frame.maxY - 40))
+        }
+        window.showWindow(sender)
     }
 
     @IBAction func showModelStatistics(_ sender: Any?) {
@@ -1618,6 +1722,73 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
 
 /// A small panel that shows the measures of the last accepted model.
 @MainActor
+/// The worker's output for a document's latest evaluation: selectable monospaced text that can be
+/// copied whole, and a note when the worker wrote more than the app keeps.
+private final class WorkerLogWindowController: NSWindowController {
+    private let text = NSTextView(usingTextLayoutManager: false)
+    private let note = NSTextField(labelWithString: "")
+    private var log = ""
+
+    init() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = "Worker Log"
+        window.minSize = NSSize(width: 420, height: 240)
+        window.isReleasedWhenClosed = false
+        text.isEditable = false
+        text.isSelectable = true
+        text.isRichText = false
+        text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        text.textContainerInset = NSSize(width: 10, height: 8)
+        text.setAccessibilityIdentifier("workerLogText")
+        text.setAccessibilityLabel("Worker log")
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = text
+        note.textColor = .secondaryLabelColor
+        note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        note.lineBreakMode = .byTruncatingTail
+        note.setAccessibilityIdentifier("workerLogNote")
+        let copy = NSButton(title: "Copy Log", target: nil, action: #selector(copyLog(_:)))
+        copy.setAccessibilityIdentifier("copyWorkerLog")
+        let bar = NSStackView(views: [note, copy])
+        bar.orientation = .horizontal
+        bar.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 8, right: 12)
+        note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let content = NSStackView(views: [scroll, bar])
+        content.orientation = .vertical
+        content.spacing = 0
+        content.alignment = .leading
+        scroll.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        bar.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        window.contentView = content
+        super.init(window: window)
+        copy.target = self
+        window.center()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    func show(log: String, truncated: Bool) {
+        // Replacing unchanged text would lose the reader's scroll position and selection.
+        if log != self.log || text.string.isEmpty {
+            self.log = log
+            text.string = log.isEmpty ? "The worker wrote nothing for the latest evaluation." : log
+        }
+        // The same kept text can come from a run that wrote more, so the note always updates.
+        let size = Int64(log.utf8.count).formatted(.byteCount(style: .file))
+        note.stringValue = truncated ? "The worker wrote more; this shows the first \(size)." : log.isEmpty ? "" : size
+    }
+
+    @objc private func copyLog(_ sender: Any?) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(log, forType: .string)
+    }
+}
+
 private final class ModelStatisticsWindowController: NSWindowController {
     private let text = NSTextView(usingTextLayoutManager: false)
 

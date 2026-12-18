@@ -33,6 +33,8 @@ public enum ViewportShader {
     public static let knockoutVertex = "scadrettoKnockoutVertex"
     public static let knockoutFragment = "scadrettoKnockoutFragment"
     public static let shadowFragment = "scadrettoShadowFragment"
+    public static let backgroundVertex = "scadrettoBackgroundVertex"
+    public static let backgroundFragment = "scadrettoBackgroundFragment"
 }
 
 /// A native `MTKView` showing one accepted evaluation mesh with orbit, pan and
@@ -52,6 +54,7 @@ public enum ViewportShader {
 /// | Imprecise scroll (mouse wheel) | Zoom about cursor | same |
 /// | Pinch (`magnify`) | Zoom about cursor | same |
 /// | 3D mouse (`setNavigationMotion`) | Model follows the cap: pan, zoom, rotate | same |
+/// | Arrow keys, Shift-arrows, `+` and `-` with focus | Orbit, pan, zoom one step (`ViewportKeyboardNavigation`) | same |
 ///
 /// Orbit drags scale by view height: one viewport height of drag is one full
 /// revolution. Imprecise scroll zooms by `exp(deltaY * 0.2)`. Momentum-phase
@@ -115,6 +118,12 @@ public final class ViewportView: MTKView {
         didSet { needsDisplay = true }
     }
 
+    /// Draws a reference grid on the plane through the model's base, sized to
+    /// the scene. Off by default so the shaded model stays the subject.
+    public var showsGrid = false {
+        didSet { if showsGrid != oldValue { needsDisplay = true } }
+    }
+
     /// Preference that swaps orbit and pan for left-drag, precise scroll and
     /// their Shift variants. Right-drag always pans.
     public var swapsOrbitAndPan = false
@@ -123,6 +132,14 @@ public final class ViewportView: MTKView {
     /// is drawn dimmed and desaturated until the next `setMesh` or
     /// `setSceneStale(false)`.
     public private(set) var isSceneStale = false
+
+    /// A stale scene keeps its handles and picking off at once but dims only after this long,
+    /// so the quick re-evaluation that follows each keystroke on a small model replaces it
+    /// without the view flashing dark.
+    public static let staleDimDelay: Duration = .milliseconds(300)
+    /// Whether the stale scene has waited long enough to be drawn dimmed.
+    private var drawsStaleDim = false
+    private var staleDimTask: Task<Void, Never>?
 
     private let renderer: ViewportRenderer
     private var upload = ViewportMeshUpload(mesh: ViewportMesh(positions: [], indices: []))
@@ -230,7 +247,10 @@ public final class ViewportView: MTKView {
         depthStencilPixelFormat = .depth32Float
         // Thin rims, plumb lines and the faceted edges of small holes need multisampling.
         sampleCount = ViewportRenderer.sampleCount
-        clearColor = MTLClearColor(red: 0.15, green: 0.16, blue: 0.19, alpha: 1)
+        // The background pass covers the view; the clear color matches its lower edge.
+        let background = ViewportRenderer.backgroundBottom
+        clearColor = MTLClearColor(red: Double(background.x), green: Double(background.y),
+                                   blue: Double(background.z), alpha: 1)
         isPaused = true
         enableSetNeedsDisplay = true
         delegate = self
@@ -319,6 +339,7 @@ public final class ViewportView: MTKView {
         renderer.uploadGhost(nil)
         if !hasAutoFramed { frameAll() }
         isSceneStale = false
+        updateStaleDim()
         needsDisplay = true
         onComparisonChange?()
         onOverlayGeometryChange?()
@@ -353,6 +374,7 @@ public final class ViewportView: MTKView {
         guard stale != isSceneStale else { return }
         if stale { dismissComparison() }
         isSceneStale = stale
+        updateStaleDim()
         if stale {
             comparison = nil
             comparisonBounds = nil
@@ -362,6 +384,20 @@ public final class ViewportView: MTKView {
         needsDisplay = true
         onComparisonChange?()
         onOverlayGeometryChange?()
+    }
+
+    /// Starts the dim delay when the scene goes stale, and drops the dim when it is current.
+    private func updateStaleDim() {
+        staleDimTask?.cancel()
+        staleDimTask = nil
+        drawsStaleDim = false
+        guard isSceneStale else { return }
+        staleDimTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.staleDimDelay)
+            guard let self, !Task.isCancelled, isSceneStale else { return }
+            drawsStaleDim = true
+            needsDisplay = true
+        }
     }
 
     private func invalidatePresentation() {
@@ -882,6 +918,19 @@ public final class ViewportView: MTKView {
             if !event.isARepeat { beginTemporaryComparison() }
             return
         }
+        if handleDragState == nil, !isComparing, bounds.width > 0, bounds.height > 0,
+           let step = ViewportKeyboardNavigation.step(
+               keyCode: Int(event.keyCode), characters: event.charactersIgnoringModifiers,
+               shift: event.modifierFlags.contains(.shift),
+               otherModifiers: !event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+               viewSize: bounds.size) {
+            switch step {
+            case .orbit(let yaw, let pitch): camera.orbit(yaw: yaw, pitch: pitch)
+            case .pan(let delta): camera.panByScreenDelta(delta, transform: viewportTransform())
+            case .zoom(let factor): zoomBy(factor: factor, anchoredAt: CGPoint(x: bounds.midX, y: bounds.midY))
+            }
+            return
+        }
         super.keyDown(with: event)
     }
 
@@ -1130,7 +1179,10 @@ extension ViewportView: MTKViewDelegate {
             transform: transform,
             showsEdges: showsEdges,
             showsAxes: showsAxes,
-            stale: isSceneStale && !pressHolds,
+            showsGrid: showsGrid,
+            // Handles and picking follow `isSceneStale` at once; only the dimming waits, and a
+            // knockout punch holds it off a little longer.
+            stale: drawsStaleDim && !pressHolds,
             overlay: overlay,
             cut: cut,
             knockouts: knockoutFrame
@@ -1145,6 +1197,10 @@ struct ViewportUniforms {
     var baseColor: simd_float4
     var edgeColor: simd_float4
     var lightDirection: simd_float4
+    var fillDirection: simd_float4
+    var viewer: simd_float4
+    var backgroundTop: simd_float4
+    var backgroundBottom: simd_float4
     var staleDim: Float
     var padding = SIMD3<Float>.zero
 }
@@ -1185,8 +1241,15 @@ final class ViewportRenderer {
     /// Every Apple GPU supports 4x multisampling, resolved by `MTKView` into the drawable.
     static let sampleCount = 4
 
+    /// Graphite gradient behind the model. The instrument overlays are drawn as light ink on
+    /// dark plates, so the viewport stays dark in both appearances.
+    static let backgroundTop = SIMD3<Float>(0.235, 0.250, 0.286)
+    static let backgroundBottom = SIMD3<Float>(0.106, 0.114, 0.133)
+
+
     private let device: MTLDevice
     private let queue: MTLCommandQueue
+    private let backgroundPipeline: MTLRenderPipelineState
     private let shadedPipeline: MTLRenderPipelineState
     private let ghostPipeline: MTLRenderPipelineState
     private let edgePipeline: MTLRenderPipelineState
@@ -1209,6 +1272,8 @@ final class ViewportRenderer {
     private var previousMesh: MeshBuffers?
     private var ghost: MeshBuffers?
     private var axesBuffer: MTLBuffer?
+    private var gridBuffer: MTLBuffer?
+    private var gridVertexCount = 0
 
     init(device: MTLDevice, library: MTLLibrary) throws {
         self.device = device
@@ -1229,6 +1294,14 @@ final class ViewportRenderer {
         vertexDescriptor.layouts[0].stride = MemoryLayout<ViewportVertex>.stride
 
         do {
+            let background = MTLRenderPipelineDescriptor()
+            background.vertexFunction = try function(ViewportShader.backgroundVertex)
+            background.fragmentFunction = try function(ViewportShader.backgroundFragment)
+            background.colorAttachments[0].pixelFormat = .bgra8Unorm
+            background.depthAttachmentPixelFormat = .depth32Float
+            background.rasterSampleCount = Self.sampleCount
+            backgroundPipeline = try device.makeRenderPipelineState(descriptor: background)
+
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = try function(ViewportShader.meshVertex)
             descriptor.fragmentFunction = try function(ViewportShader.meshFragment)
@@ -1299,6 +1372,15 @@ final class ViewportRenderer {
         axesBuffer = ViewportMeshUpload.axesVertexData(length: axesLength, renderOrigin: upload.renderOrigin).withUnsafeBytes { bytes in
             device.makeBuffer(bytes: bytes.baseAddress!, length: bytes.count, options: .storageModeShared)
         }
+        let gridVertices = upload.bounds.map {
+            ViewportMeshUpload.gridVertexData(bounds: $0, renderOrigin: upload.renderOrigin)
+        } ?? []
+        gridVertexCount = gridVertices.count
+        gridBuffer = gridVertices.isEmpty ? nil : gridVertices.withUnsafeBytes { bytes in
+            bytes.baseAddress.flatMap {
+                device.makeBuffer(bytes: $0, length: bytes.count, options: .storageModeShared)
+            }
+        }
     }
 
     func uploadGhost(_ upload: ViewportMeshUpload?) {
@@ -1341,24 +1423,36 @@ final class ViewportRenderer {
     }
 
     func draw(in descriptor: MTLRenderPassDescriptor, drawable: CAMetalDrawable,
-              transform: ViewportTransform, showsEdges: Bool, showsAxes: Bool, stale: Bool,
-              overlay: [ViewportVertex], cut: Cut?, knockouts: KnockoutFrame? = nil) {
+              transform: ViewportTransform, showsEdges: Bool, showsAxes: Bool, showsGrid: Bool,
+              stale: Bool, overlay: [ViewportVertex], cut: Cut?, knockouts: KnockoutFrame? = nil) {
         guard let commands = queue.makeCommandBuffer(),
               let encoder = commands.makeRenderCommandEncoder(descriptor: descriptor) else { return }
 
         let dim: Float = stale ? 0.55 : 1
+        let lights = Self.lights(for: transform.camera)
         var uniforms = ViewportUniforms(
             viewProjection: transform.gpuViewProjection,
             baseColor: simd_float4(0.78, 0.66, 0.38, 1),
             edgeColor: simd_float4(0.06, 0.06, 0.08, 1),
-            lightDirection: simd_float4(SIMD3<Float>(-0.45, -0.55, 0.7), 0),
+            lightDirection: simd_float4(lights.key, 0),
+            fillDirection: simd_float4(lights.fill, 0),
+            viewer: Self.viewer(for: transform),
+            backgroundTop: simd_float4(Self.backgroundTop, 1),
+            backgroundBottom: simd_float4(Self.backgroundBottom, 1),
             staleDim: dim
         )
+
+        encoder.setDepthStencilState(overlayDepthState)
+        encoder.setRenderPipelineState(backgroundPipeline)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
 
         func drawMesh(_ buffers: MeshBuffers?, using transform: ViewportTransform) {
             guard let buffers else { return }
             var uniforms = uniforms
             uniforms.viewProjection = transform.gpuViewProjection
+            // Each side of a comparison is rebased on its own origin, and so is its eye.
+            uniforms.viewer = Self.viewer(for: transform)
             encoder.setDepthStencilState(depthState)
             // Push the fill slightly back so the edge pass wins equal depth.
             encoder.setDepthBias(showsEdges ? 1 : 0, slopeScale: showsEdges ? 1 : 0, clamp: 0)
@@ -1408,6 +1502,19 @@ final class ViewportRenderer {
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
             encoder.drawPrimitives(type: .line, vertexStart: 0, vertexCount: 6)
+        }
+
+        // The grid is depth-tested, so the model occludes it, but writes no depth, so it
+        // never hides lifted knockouts. It is skipped during a comparison cut, where the
+        // two sides use different origins.
+        if showsGrid, cut == nil, let gridBuffer {
+            encoder.setDepthStencilState(testedOverlayDepthState)
+            encoder.setDepthBias(0, slopeScale: 0, clamp: 0)
+            encoder.setRenderPipelineState(linePipeline)
+            encoder.setVertexBuffer(gridBuffer, offset: 0, index: 0)
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
+            encoder.drawPrimitives(type: .line, vertexStart: 0, vertexCount: gridVertexCount)
         }
 
         if !stale, cut == nil, let ghost {
@@ -1510,5 +1617,30 @@ final class ViewportRenderer {
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 1)
             encoder.drawPrimitives(type: .line, vertexStart: 0, vertexCount: frame.lines.count)
         }
+    }
+
+    /// Light directions in render space, which only translates world space: a key light above
+    /// and left of the viewer and a dimmer fill from the lower right. They follow the camera, so
+    /// no face turned toward the viewer falls dark at any orbit.
+    static func lights(for camera: ViewportCamera) -> (key: SIMD3<Float>, fill: SIMD3<Float>) {
+        let back = -simd_normalize(camera.forward)
+        let right = camera.right
+        let up = camera.screenUp
+        return (key: unitFloat(-0.45 * right + 0.65 * up + 0.60 * back),
+                fill: unitFloat(0.60 * right - 0.25 * up + 0.50 * back))
+    }
+
+    /// The viewer for facing and highlights, in the render space of `transform`: the eye with
+    /// w = 1 in perspective, the direction toward it with w = 0 in orthographic projection.
+    static func viewer(for transform: ViewportTransform) -> SIMD4<Float> {
+        let camera = transform.camera
+        guard !transform.isOrthographic else { return SIMD4(unitFloat(-camera.forward), 0) }
+        let eye = camera.eye - transform.renderOrigin
+        return SIMD4(Float(eye.x), Float(eye.y), Float(eye.z), 1)
+    }
+
+    private static func unitFloat(_ vector: SIMD3<Double>) -> SIMD3<Float> {
+        let unit = simd_normalize(vector)
+        return SIMD3<Float>(Float(unit.x), Float(unit.y), Float(unit.z))
     }
 }

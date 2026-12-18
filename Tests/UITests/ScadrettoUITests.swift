@@ -27,6 +27,96 @@ final class ScadrettoUITests: XCTestCase {
         XCTAssertTrue(shortcutLabel("No matching shortcuts").waitForExistence(timeout: 5))
     }
 
+    /// Command-dragging a number scrubs it through the document, and one Undo restores it.
+    @MainActor
+    func testCommandDragScrubsANumberAsOneUndoStep() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Scrub.scad")
+        try Data("cube(4444);\n".utf8).write(to: url)
+        let editor = open(url, in: app)
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 15)
+
+        // The literal spans columns 5 to 8 of the first line: the editor's 12 point inset and
+        // 5 point line padding, then 8.65 points a character of the 14 point monospaced font.
+        let origin = editor.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: 17 + 6.5 * 8.65, dy: 10 + 8.5))
+        // A Command-click that does not move changes nothing and leaves nothing to undo.
+        XCUIElement.perform(withKeyModifiers: .command) { start.click() }
+        app.menuBarItems["Edit"].click()
+        let undo = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Undo")).firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        XCTAssertFalse(undo.isEnabled, "A motionless Command-click must not add an undo step")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertEqual(editor.value as? String, "cube(4444);\n")
+
+        XCUIElement.perform(withKeyModifiers: .command) {
+            start.click(forDuration: 0.3, thenDragTo: start.withOffset(CGVector(dx: 60, dy: 0)))
+        }
+        let scrubbed = XCTNSPredicateExpectation(predicate: NSPredicate { element, _ in
+            guard let text = (element as? XCUIElement)?.value as? String,
+                  let value = Int(text.dropFirst(5).prefix { $0.isNumber }) else { return false }
+            return text.hasPrefix("cube(") && value > 4444
+        }, object: editor)
+        XCTAssertEqual(XCTWaiter.wait(for: [scrubbed], timeout: 8), .completed,
+                       "Dragging right must raise the literal. Got \(editor.value ?? "nothing")")
+        choose("Undo Change Number", from: "Edit", in: app)
+        waitForText("cube(4444);", in: editor)
+        XCTAssertEqual(editor.value as? String, "cube(4444);\n")
+    }
+
+    /// Return keeps and deepens the indentation, a typed brace lines up with its block, and
+    /// Comment Selection and Shift Right each change every selected line as one undo step.
+    @MainActor
+    func testEditorIndentsCommentsAndShiftsLines() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Indentation.scad")
+        try Data("module part() {\n".utf8).write(to: url)
+        let editor = open(url, in: app)
+        waitForText("module part() {", in: editor)
+
+        editor.click()
+        editor.typeKey(.upArrow, modifierFlags: .command)
+        editor.typeKey(.rightArrow, modifierFlags: .command)
+        editor.typeKey(.return, modifierFlags: [])
+        editor.typeText("cube(1);")
+        editor.typeKey(.return, modifierFlags: [])
+        editor.typeText("}")
+        let typed = "module part() {\n    cube(1);\n}\n"
+        waitForText(typed, in: editor)
+        XCTAssertEqual(editor.value as? String, typed)
+
+        editor.typeKey("a", modifierFlags: .command)
+        choose("Comment Selection", from: "Edit", in: app)
+        let commented = "// module part() {\n//     cube(1);\n// }\n"
+        waitForText(commented, in: editor)
+        XCTAssertEqual(editor.value as? String, commented)
+        choose("Undo Comment Selection", from: "Edit", in: app)
+        waitForText(typed, in: editor)
+
+        choose("Shift Right", from: "Edit", in: app)
+        let shifted = "    module part() {\n        cube(1);\n    }\n"
+        waitForText(shifted, in: editor)
+        XCTAssertEqual(editor.value as? String, shifted)
+        choose("Undo Shift Right", from: "Edit", in: app)
+        waitForText(typed, in: editor)
+        XCTAssertEqual(editor.value as? String, typed)
+
+        choose("Go to Line…", from: "Edit", in: app)
+        let line = app.sheets.textFields["goToLineField"].firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 5))
+        line.typeKey("a", modifierFlags: .command)
+        line.typeText("2")
+        line.typeKey(.return, modifierFlags: [])
+        editor.typeText("sphere(2);")
+        waitForText("module part() {\nsphere(2);\n}\n", in: editor)
+    }
+
     @MainActor
     func testEmptyDocumentOffersTheExampleWithoutPhantomInstances() throws {
         let app = launch()
@@ -90,6 +180,55 @@ final class ScadrettoUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
     }
 
+    /// The worker log opens in its own scrollable, copyable window. A healthy worker writes
+    /// nothing, since its messages travel in the result, and the window says so.
+    @MainActor
+    func testWorkerLogOpensInAWindow() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Logged Model.scad")
+        try Data("echo(\"first run\");\ncube(1);\n".utf8).write(to: url)
+        _ = open(url, in: app)
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 15)
+
+        choose("Show Worker Log…", from: "Model", in: app)
+        let log = app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", "Worker Log for")).firstMatch
+        XCTAssertTrue(log.waitForExistence(timeout: 5))
+        waitForText("The worker wrote nothing", in: log.textViews["workerLogText"].firstMatch)
+        XCTAssertTrue(log.buttons["copyWorkerLog"].exists)
+    }
+
+    /// The status bar follows the caret, names the file's line endings, and its syntax error
+    /// count jumps to the error.
+    @MainActor
+    func testStatusBarShowsCaretLineEndingsAndJumpsToSyntaxErrors() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Status Bar.scad")
+        try Data("cube(1);\r\nsphere(2);\r\ncylinder(h = ;\r\n".utf8).write(to: url)
+        let editor = open(url, in: app)
+        let caret = app.staticTexts["caretStatus"].firstMatch
+        waitForText("UTF-8 · CRLF", in: app.staticTexts["formatStatus"].firstMatch, timeout: 8)
+        let errors = app.buttons["syntaxErrors"].firstMatch
+        XCTAssertTrue(errors.waitForExistence(timeout: 8))
+        XCTAssertEqual(errors.title, "1 syntax error")
+
+        editor.click()
+        editor.typeKey(.upArrow, modifierFlags: .command)
+        waitForText("Ln 1, Col 1", in: caret)
+        editor.typeKey(.downArrow, modifierFlags: [])
+        editor.typeKey(.rightArrow, modifierFlags: .command)
+        waitForText("Ln 2, Col 11", in: caret)
+
+        errors.click()
+        waitForText("selected", in: caret)
+        XCTAssertTrue((caret.value as? String)?.hasPrefix("Ln 3") == true, "Expected the error on line 3, got \(caret.value ?? "nothing")")
+    }
+
     @MainActor
     func testBothWorkspaceDividersResize() throws {
         let app = launch()
@@ -112,6 +251,60 @@ final class ScadrettoUITests: XCTestCase {
         let right = viewport.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.4))
         right.click(forDuration: 0.1, thenDragTo: right.withOffset(CGVector(dx: -70, dy: 0)))
         XCTAssertLessThan(viewport.frame.maxX, afterLeftDrag.maxX - 50, "Dragging left must widen the inspector")
+    }
+
+    /// With the model focused, the arrow keys orbit and + zooms, so the view needs no pointer.
+    @MainActor
+    func testKeyboardNavigatesTheFocusedViewport() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Keyboard Navigation.scad")
+        try fixture("mounting-plate").write(to: url)
+        _ = open(url, in: app)
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 15)
+
+        let viewport = app.descendants(matching: .any)["viewport"].firstMatch
+        XCTAssertTrue(viewport.waitForExistence(timeout: 6))
+        // An empty corner focuses the model without selecting part of it.
+        viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.96)).click()
+        let initial = viewport.screenshot().pngRepresentation
+        viewport.typeKey(.leftArrow, modifierFlags: [])
+        let orbited = viewport.screenshot().pngRepresentation
+        XCTAssertNotEqual(initial, orbited, "An arrow key must orbit the focused model")
+        viewport.typeText("+")
+        XCTAssertNotEqual(orbited, viewport.screenshot().pngRepresentation, "+ must zoom the focused model")
+    }
+
+    /// A second document opens cascaded from the first instead of covering it, and a new window
+    /// gives the source pane room for a typical line rather than its minimum width.
+    @MainActor
+    func testDocumentWindowsCascadeWithReadableSource() throws {
+        let app = launch(fixedWindowLayout: false)
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appending(path: "First Window.scad")
+        let second = directory.appending(path: "Second Window.scad")
+        try fixture("mounting-plate").write(to: first)
+        try Data("cube(2);\n".utf8).write(to: second)
+
+        _ = open(first, in: app)
+        let firstWindow = app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", "First Window")).firstMatch
+        XCTAssertTrue(firstWindow.waitForExistence(timeout: 5))
+        let firstFrame = firstWindow.frame
+        let editor = sourceEditor(for: first, in: app)
+        XCTAssertGreaterThan(editor.frame.width, 0.3 * firstFrame.width,
+                             "A new window must give the source pane about a third of its width")
+
+        _ = open(second, in: app)
+        let secondWindow = app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", "Second Window")).firstMatch
+        XCTAssertTrue(secondWindow.waitForExistence(timeout: 5))
+        let secondFrame = secondWindow.frame
+        XCTAssertNotEqual(secondFrame.origin, firstFrame.origin, "The second window must not cover the first")
+        XCTAssertGreaterThan(secondFrame.minX, firstFrame.minX, "Windows cascade to the right")
+        XCTAssertGreaterThan(secondFrame.minY, firstFrame.minY, "Windows cascade downward")
     }
 
     @MainActor
@@ -581,6 +774,45 @@ final class ScadrettoUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.12)
         }
         waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 60)
+    }
+
+    /// Typing at the end of a 20,000-line file: the main-thread cost of each keystroke and of
+    /// repainting its syntax colors.
+    @MainActor
+    func testBenchmarkTypingInALargeSource() throws {
+        let log = try benchmarkLog("typing-large")
+        let app = launch(arguments: ["-ScadrettoTimingLog", log.path])
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        let url = directory.appending(path: "Benchmark Large.scad")
+        try Data(Self.largeSource(lines: 20_000).utf8).write(to: url)
+
+        let editor = open(url, in: app)
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 120)
+        editor.click()
+        editor.typeKey(.downArrow, modifierFlags: .command)
+        editor.typeText("// ")
+        for index in 0..<40 {
+            editor.typeText(String(index % 10))
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        waitForText("Preview ready", in: app.staticTexts["renderStatus"].firstMatch, timeout: 120)
+    }
+
+    /// OpenSCAD source of `lines` lines with the token mix of handwritten files: assignments,
+    /// arithmetic, comments, keywords, calls and strings, without console output.
+    private static func largeSource(lines: Int) -> String {
+        // Each line reads only names defined above it, so the source evaluates without warnings.
+        var text = "// Generated benchmark source.\nw_0 = 1;\n"
+        for line in 1..<lines {
+            switch line % 4 {
+            case 0: text += "w_\(line) = \(line).5 * 2 + w_\(line - 4) / 3; // width \(line)\n"
+            case 1: text += "s_\(line) = w_\(line - 1) > 0 ? str(\"w\", \(line)) : undef;\n"
+            case 2: text += "function f_\(line)(x = \(line)) = [for (i = [0 : 2]) x + i * 0.25];\n"
+            default: text += "module m_\(line)(d = 4) { translate([\(line), 0, 0]) cylinder(d = d, h = 2); }\n"
+            }
+        }
+        return text + "cube(1);\n"
     }
 
     @MainActor
@@ -2134,14 +2366,17 @@ final class ScadrettoUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(arguments: [String] = [], autosaveDelay: TimeInterval = 600) -> XCUIApplication {
+    private func launch(arguments: [String] = [], autosaveDelay: TimeInterval = 600,
+                        fixedWindowLayout: Bool = true) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         // Each test opens its own documents rather than the last test's windows and starts from
         // the default library folders and preview time limit. Autosave waits ten minutes unless a
-        // test asks for it, so unsaved edits stay unsaved while it runs.
+        // test asks for it, so unsaved edits stay unsaved while it runs. The fixed window layout
+        // keeps the 608 × 638 point viewport that the projected model points were measured in.
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-ScadrettoResetPreviewSettings", "YES",
-                                "-ScadrettoAutosaveDelay", String(autosaveDelay)] + arguments
+                                "-ScadrettoAutosaveDelay", String(autosaveDelay)]
+            + (fixedWindowLayout ? ["-ScadrettoFixedWindowLayout", "YES"] : []) + arguments
         // A failed assertion ends a test without running its defer blocks.
         addTeardownBlock { await MainActor.run { app.terminate() } }
         app.launch()

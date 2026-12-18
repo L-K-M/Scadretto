@@ -36,11 +36,97 @@ import Testing
     #expect(updated.revision == 1)
 }
 
+@Test @MainActor func incrementalParseTracksSmallEditsAcrossLines() async throws {
+    let first = "cube(1);\ntranslate([2, 0, 0]) sphere(r = 3);\n"
+    let second = "cube(10);\ntranslate([2, 0, 0]) sphere(r = 30);\n"
+    let document = SourceDocument(buffer: try SourceBuffer(bytes: Data(first.utf8)))
+    let parser = SyntaxParser()
+    _ = try await parser.parse(document.snapshot)
+
+    try document.reload(try SourceBuffer(bytes: Data(second.utf8)))
+    let syntax = try await parser.parse(document.snapshot)
+    let bytes = Data(second.utf8)
+    #expect(syntax.revision == 1)
+    #expect(syntax.ranges.contains { $0.kind == .number && bytes.subdata(in: $0.range) == Data("10".utf8) })
+    #expect(syntax.ranges.contains { $0.kind == .number && bytes.subdata(in: $0.range) == Data("30".utf8) })
+    #expect(!syntax.ranges.contains { $0.range == span(of: "1", in: Data(first.utf8)) })
+    let sphere = try #require(syntax.calls.first { bytes.subdata(in: $0.name) == Data("sphere".utf8) })
+    #expect(sphere.call == span(of: "sphere(r = 30)", in: bytes))
+}
+
+@Test @MainActor func bomChangeFallsBackToAFullParse() async throws {
+    let withBOM = "\u{FEFF}cube(1);\n"
+    let without = "cube(10);\n"
+    let document = SourceDocument(buffer: try SourceBuffer(bytes: Data(withBOM.utf8)))
+    let parser = SyntaxParser()
+    _ = try await parser.parse(document.snapshot)
+
+    try document.reload(try SourceBuffer(bytes: Data(without.utf8)))
+    let syntax = try await parser.parse(document.snapshot)
+    let bytes = Data(without.utf8)
+    #expect(syntax.ranges.contains { $0.kind == .number && bytes.subdata(in: $0.range) == Data("10".utf8) })
+    let cube = try #require(syntax.calls.first { bytes.subdata(in: $0.name) == Data("cube".utf8) })
+    #expect(cube.call == span(of: "cube(10)", in: bytes))
+}
+
 @Test @MainActor func acceptsEmptyDocuments() async throws {
     let document = SourceDocument(buffer: try SourceBuffer())
     let result = try await SyntaxParser().parse(document.snapshot)
     #expect(result.ranges.isEmpty)
     #expect(result.calls.isEmpty)
+}
+
+/// Every byte range at which `needle` occurs in `bytes`, in order.
+private func occurrences(of needle: String, in bytes: Data) -> [Range<Int>] {
+    var found: [Range<Int>] = []
+    var start = bytes.startIndex
+    while let match = bytes.range(of: Data(needle.utf8), in: start..<bytes.endIndex) {
+        found.append(match.lowerBound..<match.upperBound)
+        start = match.upperBound
+    }
+    return found
+}
+
+@Test @MainActor func classifiesCallsDeclarationsSpecialVariablesAndModifiers() async throws {
+    let source = """
+        $fn = 32;
+        module part(d = 4) { #cylinder(d = d, h = max(d, 2) + clearance(1)); }
+        function clearance(x) = x * 0.1;
+        part();
+
+        """
+    let bytes = Data(source.utf8)
+    let document = SourceDocument(buffer: try SourceBuffer(bytes: bytes))
+    let syntax = try await SyntaxParser().parse(document.snapshot)
+    func kinds(of needle: String) -> [SyntaxKind?] {
+        occurrences(of: needle, in: bytes).map { range in syntax.ranges.first { $0.range == range }?.kind }
+    }
+    #expect(kinds(of: "$fn") == [.specialVariable])
+    #expect(kinds(of: "part") == [.declaration, .call])
+    #expect(kinds(of: "clearance") == [.call, .declaration])
+    #expect(kinds(of: "cylinder") == [.builtinCall])
+    #expect(kinds(of: "max") == [.builtinCall])
+    #expect(kinds(of: "#") == [.modifier])
+    #expect(kinds(of: "32") == [.number])
+    // A parameter and the variable that reads it stay plain identifiers.
+    let parameter = try #require(occurrences(of: "(x)", in: bytes).first).lowerBound + 1
+    let variable = try #require(occurrences(of: "x *", in: bytes).first).lowerBound
+    for start in [parameter, variable] {
+        #expect(syntax.ranges.first { $0.range == start..<(start + 1) }?.kind == .identifier)
+    }
+    #expect(!syntax.ranges.contains { $0.kind == .error })
+}
+
+/// Names are read from the snapshot's own bytes, so a byte order mark does not shift them.
+@Test @MainActor func classifiesNamesAfterAByteOrderMark() async throws {
+    let bytes = Data("\u{FEFF}module part() { cube(1); }\npart();\n".utf8)
+    let document = SourceDocument(buffer: try SourceBuffer(bytes: bytes))
+    let syntax = try await SyntaxParser().parse(document.snapshot)
+    func kinds(of needle: String) -> [SyntaxKind?] {
+        occurrences(of: needle, in: bytes).map { range in syntax.ranges.first { $0.range == range }?.kind }
+    }
+    #expect(kinds(of: "part") == [.declaration, .call])
+    #expect(kinds(of: "cube") == [.builtinCall])
 }
 
 // MARK: - M4: expression spans and translate-prefix anchors

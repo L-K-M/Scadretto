@@ -71,10 +71,11 @@ describes its checks, the bundled licenses and the corresponding source.
 
 ## Pull requests
 
-The pinned GLM workflow reviews ready PRs from branches in this repository and
-cancels obsolete runs when new commits arrive. It reads `ZAI_API_KEY` from
-repository secrets. `STEPFUN_API_KEY` enables optional review
-providers. The workflow runs from the base branch. Follow the review rules in
+The pinned GoodPrompt workflow reviews ready PRs from branches in this
+repository and cancels obsolete runs when new commits arrive. It reads
+`GOODPROMPT_API_KEY` from repository secrets and sends the diff to the
+owner-approved GoodPrompt gateway; without the secret it skips the review with
+a warning. The workflow runs from the base branch. Follow the review rules in
 [AGENTS.md](AGENTS.md).
 
 ## Distribution

@@ -25,10 +25,12 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         // AppKit uses the first document controller initialized at launch as its shared one.
         _ = ScadrettoDocumentController()
         UserDefaults.standard.register(defaults: ["showsAxes": true])
-        // UI tests start from the default library folders, time limit and 3D mouse settings.
+        // UI tests start from the default library folders, time limit, 3D mouse settings and
+        // window layout.
         if UserDefaults.standard.bool(forKey: "ScadrettoResetPreviewSettings") {
             PreviewSettings.shared.reset()
             ThreeDMouseController.resetSettings()
+            DocumentWindowLayout.reset()
         }
         // A hidden default lets UI tests shorten or postpone in-place autosave. Without it AppKit
         // keeps its own schedule, about 15 seconds after an edit on macOS 27.
@@ -62,6 +64,9 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    /// The app restores only AppKit's own window and document state, which supports secure coding.
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
         do {
             try NSDocumentController.shared.openUntitledDocumentAndDisplay(true)
@@ -93,6 +98,14 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         let settings = app.addItem(withTitle: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",")
         settings.target = self
         app.addItem(.separator())
+        let services = addMenu("Services", to: app)
+        NSApp.servicesMenu = services
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide Scadretto", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)),
+                    keyEquivalent: "h").keyEquivalentModifierMask = [.command, .option]
+        app.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        app.addItem(.separator())
         app.addItem(withTitle: "Quit Scadretto", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = addMenu("File", to: menu)
@@ -120,6 +133,10 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
                      keyEquivalent: "")
         file.addItem(.separator())
         file.addItem(withTitle: "Export STL…", action: #selector(ScadrettoDocument.exportSTL(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Reveal in Finder",
+                     action: #selector(ScadrettoDocument.revealInFinder(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Copy Path",
+                     action: #selector(ScadrettoDocument.copyFilePath(_:)), keyEquivalent: "")
 
         let edit = addMenu("Edit", to: menu)
         edit.addItem(withTitle: "Undo", action: #selector(ScadrettoDocument.undoSource(_:)), keyEquivalent: "z")
@@ -132,6 +149,9 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
+        edit.addItem(withTitle: "Next Syntax Error", action: #selector(SourceWindowController.jumpToNextSyntaxError(_:)),
+                     keyEquivalent: "'")
+        edit.addItem(.separator())
         let find = edit.addItem(withTitle: "Find…", action: #selector(NSTextView.performTextFinderAction(_:)),
                                 keyEquivalent: "f")
         find.tag = NSTextFinder.Action.showFindInterface.rawValue
@@ -140,6 +160,23 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
                                    keyEquivalent: "f")
         replace.keyEquivalentModifierMask = [.command, .option]
         replace.tag = NSTextFinder.Action.showReplaceInterface.rawValue
+        let findActions: [(String, String, NSEvent.ModifierFlags, NSTextFinder.Action)] = [
+            ("Find Next", "g", [.command], .nextMatch),
+            ("Find Previous", "g", [.command, .shift], .previousMatch),
+            ("Use Selection for Find", "e", [.command], .setSearchString),
+        ]
+        for (title, key, modifiers, action) in findActions {
+            let item = edit.addItem(withTitle: title, action: #selector(NSTextView.performTextFinderAction(_:)),
+                                    keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.tag = action.rawValue
+        }
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Shift Right", action: #selector(SourceEditingActions.shiftRight(_:)), keyEquivalent: "]")
+        edit.addItem(withTitle: "Shift Left", action: #selector(SourceEditingActions.shiftLeft(_:)), keyEquivalent: "[")
+        edit.addItem(withTitle: "Comment Selection", action: #selector(SourceEditingActions.commentSelection(_:)),
+                     keyEquivalent: "/")
+        edit.addItem(withTitle: "Go to Line…", action: #selector(SourceWindowController.goToLine(_:)), keyEquivalent: "l")
 
         let view = addMenu("View", to: menu)
         view.addItem(withTitle: "Frame Model", action: #selector(ScadrettoDocument.frameModel(_:)), keyEquivalent: "0")
@@ -158,15 +195,29 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
                      keyEquivalent: "")
         view.addItem(withTitle: "Show Edges", action: #selector(ScadrettoDocument.toggleEdges(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Show Axes", action: #selector(ScadrettoDocument.toggleAxes(_:)), keyEquivalent: "")
+        view.addItem(withTitle: "Show Grid", action: #selector(ScadrettoDocument.toggleGrid(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Swap Orbit and Pan", action: #selector(ScadrettoDocument.toggleOrbitPan(_:)),
                      keyEquivalent: "")
         view.addItem(withTitle: "Knockout Sounds", action: #selector(ScadrettoDocument.toggleKnockoutSounds(_:)),
                      keyEquivalent: "")
+        view.addItem(withTitle: "Wrap Lines", action: #selector(ScadrettoDocument.toggleWrapLines(_:)),
+                     keyEquivalent: "")
+        let fontSizes = addMenu("Editor Font", to: view)
+        for size in [11.0, 12.0, 13.0, 14.0, 16.0, 18.0, 20.0, 24.0] {
+            let item = fontSizes.addItem(withTitle: "\(Int(size)) pt",
+                                        action: #selector(ScadrettoDocument.setEditorFontSize(_:)),
+                                        keyEquivalent: "")
+            item.representedObject = NSNumber(value: size)
+        }
         let snap = addMenu("Drag Snap", to: view)
         for (title, step) in [("Off", 0.0), ("0.25 model units", 0.25), ("0.5 model units", 0.5), ("1 model unit", 1.0)] {
             snap.addItem(withTitle: title, action: #selector(ScadrettoDocument.setDragSnap(_:)),
                          keyEquivalent: "").representedObject = step
         }
+        view.addItem(.separator())
+        // NSWindow retitles this Hide Toolbar while the toolbar shows.
+        view.addItem(withTitle: "Show Toolbar", action: #selector(NSWindow.toggleToolbarShown(_:)), keyEquivalent: "t")
+            .keyEquivalentModifierMask = [.command, .option]
 
         let model = addMenu("Model", to: menu)
         model.addItem(withTitle: "Retry Preview", action: #selector(ScadrettoDocument.retryPreview(_:)), keyEquivalent: "r")
@@ -259,8 +310,11 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
 
     @objc private func openRecentDocument(_ sender: Any?) {
         guard let url = (sender as? NSMenuItem)?.representedObject as? URL else { return }
-        NSDocumentController.shared.openDocument(withContentsOf: url, display: true,
-                                                 completionHandler: { _, _, _ in })
+        // A moved or deleted file must say why nothing opened; a cancelled open stays quiet.
+        NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
+            guard let error, (error as? CocoaError)?.code != .userCancelled else { return }
+            NSApp.presentError(error)
+        }
     }
 }
 

@@ -6,6 +6,56 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Editor commands: Return keeps and deepens indentation, a typed closing
+  brace lines up with its block, Tab and Shift-Tab indent with the file's
+  own step, and Edit gains Shift Right and Shift Left (Command-] and
+  Command-[), Comment Selection (Command-/), Go to Line (Command-L), Find
+  Next, Find Previous and Use Selection for Find. Each editing command is one
+  undo step.
+- Command-drag a number in the source to scrub it by its last decimal place.
+  Shift takes steps ten times larger and Option ten times smaller. The preview
+  follows, and one Undo restores the number.
+- View > Wrap Lines and View > Editor Font.
+- A status bar under the source shows line and column, the selection size,
+  the encoding and line endings, and a syntax error count. The count and
+  Edit > Next Syntax Error (Command-') jump to the next error.
+- The arrow keys orbit a focused viewport, Shift-arrow keys pan, and + and
+  - zoom.
+- View > Show Grid draws a reference grid on the model's base plane.
+- Model > Show Worker Log opens a scrollable, copyable window that follows
+  later evaluations and says when the log was cut short.
+- File > Reveal in Finder and File > Copy Path.
+- Outline rows show a symbol for each kind of instance, cutters in red and
+  loop bindings in secondary text.
+- Semantic syntax colors for built-in and project calls, declarations,
+  special variables and modifiers, in Xcode's light and dark palettes.
+- The app menu has Services, Hide Scadretto (Command-H), Hide Others and
+  Show All, and View > Show Toolbar (Option-Command-T) hides the toolbar.
+
+### Changed
+
+- New document windows cascade from the front window, open at 1280 x 800
+  where the screen allows, and remember the size and pane widths you leave.
+- The viewport has key and fill lights that follow the camera, a soft
+  highlight and rim, and a graphite gradient background.
+- A stale scene dims only when its evaluation takes longer than 300 ms, so
+  quick re-evaluations no longer flash the viewport.
+- Syntax colors are painted only on the lines in view, and the source is
+  parsed incrementally, which keeps typing fast in large files.
+
+### Fixed
+
+- A ghosted operand placed by a mirroring transform no longer renders
+  inside out.
+- The inspector's property menu is disabled whenever its value field is,
+  so a stale scene cannot retarget an edit.
+- The disk version viewer says when it cannot decode a file instead of
+  showing replacement characters.
+- Opening a recent file that has moved or been deleted reports the error
+  instead of doing nothing.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
