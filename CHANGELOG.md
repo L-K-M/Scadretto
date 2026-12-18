@@ -36,6 +36,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- A new app icon, from #178: a brass part with a bored hole on a slate
+  engineering grid. Small sizes leave out the bore's ring so the part
+  still reads.
 - New document windows cascade from the front window, open at 1280 x 800
   where the screen allows, and remember the size and pane widths you leave.
 - The viewport has key and fill lights that follow the camera, a soft

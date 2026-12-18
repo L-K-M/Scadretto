@@ -3,7 +3,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 source_dir="$root/App/Assets.xcassets/AppIcon.appiconset"
-master="$root/Design/AppIcon.svg"
+master="$root/Design/AppIcon.swift"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 check=false
@@ -18,36 +18,26 @@ if $check; then
   mkdir -p "$set_dir"
 fi
 
-swift - "$master" "$tmp/icon-1024.png" <<'SWIFT'
-import AppKit
-import Foundation
+swiftc -O "$master" -o "$tmp/render-icon"
+"$tmp/render-icon" --compact "$tmp/compact-1024.png"
+"$tmp/render-icon" "$tmp/detail-1024.png"
 
-let input = CommandLine.arguments[1]
-let output = CommandLine.arguments[2]
-guard let image = NSImage(contentsOfFile: input), let tiff = image.tiffRepresentation,
-      let bitmap = NSBitmapImageRep(data: tiff),
-      let data = bitmap.representation(using: .png, properties: [:]) else {
-    fputs("Could not render \(input)\n", stderr)
-    exit(1)
-}
-try data.write(to: URL(fileURLWithPath: output), options: .atomic)
-SWIFT
-
+# The compact drawing fills the slots up to 128 px; the detailed one the larger slots.
 render() {
-  local pixels=$1 name=$2
-  sips -z "$pixels" "$pixels" "$tmp/icon-1024.png" --out "$set_dir/$name" >/dev/null
+  local pixels=$1 name=$2 drawing=$3
+  sips -z "$pixels" "$pixels" "$tmp/$drawing-1024.png" --out "$set_dir/$name" >/dev/null
 }
 
-render 16 icon_16x16.png
-render 32 icon_16x16@2x.png
-render 32 icon_32x32.png
-render 64 icon_32x32@2x.png
-render 128 icon_128x128.png
-render 256 icon_128x128@2x.png
-render 256 icon_256x256.png
-render 512 icon_256x256@2x.png
-render 512 icon_512x512.png
-render 1024 icon_512x512@2x.png
+render 16 icon_16x16.png compact
+render 32 icon_16x16@2x.png compact
+render 32 icon_32x32.png compact
+render 64 icon_32x32@2x.png compact
+render 128 icon_128x128.png compact
+render 256 icon_128x128@2x.png detail
+render 256 icon_256x256.png detail
+render 512 icon_256x256@2x.png detail
+render 512 icon_512x512.png detail
+render 1024 icon_512x512@2x.png detail
 
 if $check; then
   for rendered in "$set_dir"/*.png; do
