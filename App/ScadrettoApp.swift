@@ -295,8 +295,11 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate {
 
     @objc private func openRecentDocument(_ sender: Any?) {
         guard let url = (sender as? NSMenuItem)?.representedObject as? URL else { return }
-        NSDocumentController.shared.openDocument(withContentsOf: url, display: true,
-                                                 completionHandler: { _, _, _ in })
+        // A moved or deleted file must say why nothing opened; a cancelled open stays quiet.
+        NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
+            guard let error, (error as? CocoaError)?.code != .userCancelled else { return }
+            NSApp.presentError(error)
+        }
     }
 }
 
