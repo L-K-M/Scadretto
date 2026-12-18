@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
+Scadretto now requires macOS 26 or later.
+
 ### Added
 
 - Editor commands: Return keeps and deepens indentation, a typed closing
@@ -21,8 +25,8 @@ All notable changes to this project are documented here. The format follows
 - A status bar under the source shows line and column, the selection size,
   the encoding and line endings, and a syntax error count. The count and
   Edit > Next Syntax Error (Command-') jump to the next error.
-- The arrow keys orbit a focused viewport, Shift-arrow keys pan, and + and
-  - zoom.
+- The arrow keys orbit a focused viewport, Shift-arrow keys pan, and the
+  plus and minus keys zoom.
 - View > Show Grid draws a reference grid on the model's base plane.
 - Model > Show Worker Log opens a scrollable, copyable window that follows
   later evaluations and says when the log was cut short.
@@ -147,7 +151,8 @@ All notable changes to this project are documented here. The format follows
   DMGs, plus CI, engine verification, Dependabot, the GLM/StepFun review
   workflow, and agent instructions.
 
-[Unreleased]: https://github.com/L-K-M/Scadretto/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/L-K-M/Scadretto/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/L-K-M/Scadretto/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/L-K-M/Scadretto/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/L-K-M/Scadretto/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/L-K-M/Scadretto/releases/tag/v0.1.0
