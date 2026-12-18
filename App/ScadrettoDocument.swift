@@ -1152,6 +1152,17 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         if item.action == #selector(revealInFinder(_:)) || item.action == #selector(copyFilePath(_:)) {
             return fileURL != nil
         }
+        if item.action == #selector(toggleWrapLines(_:)) {
+            if let menu = item as? NSMenuItem {
+                menu.state = keyEditor?.wrapsLines == true ? .on : .off
+            }
+        }
+        if item.action == #selector(setEditorFontSize(_:)) {
+            if let menu = item as? NSMenuItem, let size = menu.representedObject as? NSNumber {
+                let current = keyEditor?.fontSize ?? SourceWindowController.defaultFontSize
+                menu.state = abs(current - CGFloat(size.doubleValue)) < 0.01 ? .on : .off
+            }
+        }
         return super.validateUserInterfaceItem(item)
     }
 
@@ -1586,6 +1597,21 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         UserDefaults.standard.set(step, forKey: "dragSnapIncrement")
         keyEditor?.previewWorkspace.showSnap()
         refreshInspector()
+    }
+
+    @IBAction func toggleWrapLines(_ sender: Any?) {
+        let newValue = !UserDefaults.standard.bool(forKey: SourceWindowController.wrapsLinesKey)
+        UserDefaults.standard.set(newValue, forKey: SourceWindowController.wrapsLinesKey)
+        for window in windows { window.wrapsLines = newValue }
+        if let item = sender as? NSMenuItem { item.state = newValue ? .on : .off }
+    }
+
+    @IBAction func setEditorFontSize(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem, let size = item.representedObject as? NSNumber else { return }
+        let value = min(max(CGFloat(size.doubleValue), SourceWindowController.fontSizeRange.lowerBound),
+                        SourceWindowController.fontSizeRange.upperBound)
+        UserDefaults.standard.set(Double(value), forKey: SourceWindowController.fontSizeKey)
+        for window in windows { window.fontSize = value }
     }
 
     @IBAction func showWorkerLog(_ sender: Any?) {

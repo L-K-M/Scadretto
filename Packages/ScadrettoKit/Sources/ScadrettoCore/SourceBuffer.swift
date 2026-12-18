@@ -200,6 +200,20 @@ public struct SourceBuffer: Equatable, Sendable {
         lowerBound(in: lineEnds, for: offset, by: \.offset) + 1
     }
 
+    /// The number of display lines. A trailing newline still leaves a final
+    /// empty line, matching the cursor positions a text view offers.
+    public var lineCount: Int { lineNumber(atUTF16Offset: utf16Length) }
+
+    /// The UTF-16 range of a 1-based display line, excluding its line
+    /// separator. Returns nil when `line` is outside the buffer.
+    public func lineRange(atLine line: Int) -> NSRange? {
+        guard line >= 1, line <= lineCount else { return nil }
+        let start = line == 1 ? 0 : lineEnds[line - 2].offset + 1
+        let end = line - 1 < lineEnds.count ? lineEnds[line - 1].offset : utf16Length
+        guard start <= end, end <= utf16Length else { return nil }
+        return NSRange(location: start, length: end - start)
+    }
+
     public var sha256: String {
         SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }

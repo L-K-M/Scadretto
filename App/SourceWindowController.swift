@@ -20,6 +20,27 @@ struct ConstellationMarker {
 
 final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSplitViewDelegate, NSToolbarDelegate {
     private static let minimumPaneWidths: [CGFloat] = [310, 240, 200]
+    static let wrapsLinesKey = "editorWrapsLines"
+    static let fontSizeKey = "editorFontSize"
+    static let defaultFontSize: CGFloat = 14
+    static let fontSizeRange: ClosedRange<CGFloat> = 8...32
+
+    /// Whether the editor wraps long lines at the pane width instead of
+    /// scrolling horizontally. Shared by every window of the document.
+    var wrapsLines = false {
+        didSet { if wrapsLines != oldValue { applyWrapping() } }
+    }
+
+    /// The editor's monospaced point size, shared by every window.
+    var fontSize = SourceWindowController.defaultFontSize {
+        didSet { if fontSize != oldValue { applyFont() } }
+    }
+
+    private static var storedFontSize: CGFloat {
+        let stored = UserDefaults.standard.object(forKey: fontSizeKey) as? NSNumber
+        let value = stored.map { CGFloat($0.doubleValue) } ?? defaultFontSize
+        return min(max(value, fontSizeRange.lowerBound), fontSizeRange.upperBound)
+    }
 
     private weak var sourceDocument: ScadrettoDocument?
     private let editor = SourceTextView(usingTextLayoutManager: false)
@@ -80,6 +101,10 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         window.minSize = NSSize(width: 780, height: 390)
         window.center()
         configureEditor()
+        wrapsLines = UserDefaults.standard.bool(forKey: Self.wrapsLinesKey)
+        fontSize = Self.storedFontSize
+        applyWrapping()
+        applyFont()
 
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
@@ -324,6 +349,27 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
     }
 
+    private func applyWrapping() {
+        editor.textContainer?.widthTracksTextView = wrapsLines
+        editor.isHorizontallyResizable = !wrapsLines
+        scroll.hasHorizontalScroller = !wrapsLines
+        editor.textContainer?.containerSize = wrapsLines
+            ? NSSize(width: max(scroll.contentView.bounds.width, 1), height: .greatestFiniteMagnitude)
+            : editor.maxSize
+        if let container = editor.textContainer {
+            editor.layoutManager?.ensureLayout(for: container)
+        }
+        editor.needsDisplay = true
+        ruler?.needsDisplay = true
+    }
+
+    private func applyFont() {
+        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        editor.font = font
+        editor.typingAttributes = [.font: font, .foregroundColor: NSColor.textColor]
+        ruler?.needsDisplay = true
+    }
+
     /// Shows the document's text. Without a selection, as for an edit made in another window of
     /// the same document, the current selection follows the text around the change.
     /// `patch` carries the exact display-text replacements for a transaction the
@@ -437,7 +483,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
     @objc func goToLine(_ sender: Any?) {
         guard let window, window.attachedSheet == nil, let snapshot, !isComposing else { return }
         let buffer = snapshot.buffer
-        let lines = buffer.lineNumber(atUTF16Offset: buffer.utf16Length)
+        let lines = buffer.lineCount
         let alert = NSAlert()
         alert.messageText = "Go to Line"
         alert.informativeText = lines == 1 ? "This document has one line." : "Enter a line number from 1 to \(lines)."
@@ -455,18 +501,15 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
                 NSSound.beep()
                 return
             }
-            selectLine(min(max(line, 1), lines))
+            selectLine(line)
         }
     }
 
+    /// Selects a 1-based display line without its separator, clamped to the text as it is now:
+    /// another window of the document can change it while the sheet is open.
     private func selectLine(_ line: Int) {
-        let text = editor.string as NSString
-        var location = 0
-        for _ in 1..<line where location < text.length {
-            location = NSMaxRange(text.lineRange(for: NSRange(location: location, length: 0)))
-        }
-        var range = text.lineRange(for: NSRange(location: min(location, text.length), length: 0))
-        if range.length > 0, text.character(at: NSMaxRange(range) - 1) == 0x0A { range.length -= 1 }
+        guard let buffer = snapshot?.buffer,
+              let range = buffer.lineRange(atLine: min(max(line, 1), buffer.lineCount)) else { return }
         editor.setSelectedRange(range)
         editor.scrollRangeToVisible(range)
         window?.makeFirstResponder(editor)
