@@ -556,9 +556,14 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         if let title = paneCommandTitle(for: item.action) {
             item.toolTip = title
             item.menuFormRepresentation?.title = title
+            return canChangePanes
         }
         return true
     }
+
+    /// A sheet such as Go to Line may focus the editor when it closes, so the panes stay put
+    /// while one is open.
+    private var canChangePanes: Bool { window?.attachedSheet == nil }
 
     /// Edit > Find commands act on this window's source, showing it first when it is hidden.
     @IBAction func findInSource(_ sender: Any?) {
@@ -788,7 +793,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         if menuItem.action == #selector(jumpToNextSyntaxError(_:)) { return !syntaxErrorRanges.isEmpty }
         if let title = paneCommandTitle(for: menuItem.action) {
             menuItem.title = title
-            return true
+            return canChangePanes
         }
         if menuItem.action == #selector(findInSource(_:)) {
             // Another window, such as Keyboard Shortcuts, keeps its own find behavior.
@@ -1367,7 +1372,8 @@ private final class SourceTextView: NSTextView, SourceEditingActions {
         // Typing during a scrub would interleave its own undo group with the scrub's.
         guard scrub == nil else { return }
         // Tab indents here, so Control-Tab and Control-Shift-Tab move to the next or previous pane.
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Only these modifiers count, so Caps Lock or Fn does not turn Control-Tab into an indent.
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if Int(event.keyCode) == kVK_Tab, modifiers.subtracting(.shift) == .control {
             if modifiers.contains(.shift) { window?.selectPreviousKeyView(self) } else { window?.selectNextKeyView(self) }
             return

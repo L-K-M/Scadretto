@@ -286,7 +286,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         addWindowController(controller)
         attach(controller)
         controller.show(source.snapshot, selecting: reference?.selection ?? NSRange(location: 0, length: 0))
-        if let lastPhase { controller.previewWorkspace.update(lastPhase) }
+        if let lastPhase { controller.previewWorkspace.replay(lastPhase) }
         if let frame = reference?.window?.frame {
             controller.window?.setFrameTopLeftPoint(NSPoint(x: frame.minX + 40, y: frame.maxY - 40))
         }

@@ -45,7 +45,7 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
     /// The console's heading, diagnostic menu, filter and messages, which the window can hide.
     private let consoleSection = NSStackView()
     var outlineFocusView: NSView { instanceOutline }
-    var consoleFocusView: NSView { console }
+    var consoleFocusView: NSView { consoleSection }
     var isConsoleHidden: Bool { consoleSection.isHidden }
     /// Whether the shown result has an error, warning or deprecation for the console to show.
     var hasConsoleDiagnostics: Bool {

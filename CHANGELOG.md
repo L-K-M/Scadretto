@@ -39,7 +39,8 @@ All notable changes to this project are documented here. The format follows
   Find and Go to Line show a hidden source. Control-Tab moves from the
   source to the next pane.
 - The console shows itself when an evaluation brings new errors, warnings
-  or deprecations, and says when there is nothing to show.
+  or deprecations, unless the inspector is hidden, and says when there is
+  nothing to show.
 - An Evaluate Preview toolbar button, and View > Customize Toolbar.
 - A spinner beside the preview status once an evaluation takes longer than
   1.5 seconds.

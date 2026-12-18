@@ -329,6 +329,13 @@ final class PreviewWorkspace {
         pendingComparison = nil
     }
 
+    /// Shows a phase another window of the document already showed, so a new window does not
+    /// treat the existing diagnostics as new and reveal a console the user hid.
+    func replay(_ phase: DocumentPreview.Phase) {
+        if case .outcome = phase { showedDiagnostics = true }
+        update(phase)
+    }
+
     func update(_ phase: DocumentPreview.Phase) {
         self.phase = phase
         evaluatingAnnouncement?.cancel()
@@ -360,7 +367,9 @@ final class PreviewWorkspace {
             sidebar.show(result: result, instances: result.scene?.instances ?? [],
                          operations: result.scene?.operations ?? [])
             let hasDiagnostics = sidebar.hasConsoleDiagnostics
-            if hasDiagnostics && !showedDiagnostics && sidebar.isConsoleHidden {
+            // New diagnostics reveal a hidden console, but not a hidden inspector: the user
+            // closed the whole sidebar, and the status line still reports the messages.
+            if hasDiagnostics && !showedDiagnostics && sidebar.isConsoleHidden && !sidebar.isHidden {
                 sidebar.setConsoleHidden(false)
                 onConsoleShown?()
             }
