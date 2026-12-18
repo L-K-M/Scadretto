@@ -2255,6 +2255,14 @@ final class ScadrettoUITests: XCTestCase {
         waitForText("Preview ready", in: status, timeout: 15)
         waitForText("4,5", in: diameter, timeout: 8)
 
+        // Return on the value the field already has leaves the field too, so the Undo below
+        // reaches the document's change rather than the field's typing.
+        diameter.click()
+        diameter.typeKey("a", modifierFlags: .command)
+        diameter.typeText("4,50")
+        diameter.typeKey(.return, modifierFlags: [])
+        XCTAssertEqual(editor.value as? String, editedText, "An unchanged value must not rewrite the source")
+
         choose("Save", from: "File", in: app)
         waitForFile(url, toEqual: Data(editedText.utf8), timeout: 5)
         choose("Undo Change Diameter", from: "Edit", in: app)

@@ -91,10 +91,11 @@ final class ScadrettoApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
 
     /// The text field being typed in, other than the source: the inspector's value, the find
     /// bar, the Go to Line sheet or the shortcut search. Edit > Undo steps back through its own
-    /// typing there. The source's edits go through the document's checked history instead.
+    /// typing there. The source's edits go through the document's checked history instead, as
+    /// does Undo from a field that keeps no history of its own.
     private var focusedTextEditor: NSTextView? {
         guard let window = NSApp.keyWindow, let text = window.firstResponder as? NSTextView,
-              text.isEditable, text.window === window,
+              text.isEditable, text.allowsUndo, text.undoManager != nil, text.window === window,
               !text.isFieldEditor || text.delegate != nil,
               (window.windowController as? SourceWindowController)?.sourceHasFocus != true else { return nil }
         return text

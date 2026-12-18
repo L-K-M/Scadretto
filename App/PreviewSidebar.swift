@@ -47,6 +47,8 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
     var outlineFocusView: NSView { instanceOutline }
     var consoleFocusView: NSView { consoleSection }
     var isConsoleHidden: Bool { consoleSection.isHidden }
+    /// Whether an evaluation took the keyboard focus from the outline by disabling it.
+    private var outlineLostFocus = false
     /// Whether the shown result has an error, warning or deprecation for the console to show.
     var hasConsoleDiagnostics: Bool {
         result?.diagnostics.contains { [.error, .warning, .deprecated].contains($0.severity) } == true
@@ -152,7 +154,8 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
             filter.widthAnchor.constraint(lessThanOrEqualTo: panel.widthAnchor),
         ])
         // A committed or discarded edit leaves the field, so Edit > Undo reaches the document's
-        // history again. The outline takes the keyboard unless an evaluation has disabled it.
+        // history again. The outline takes the keyboard, and when an evaluation disables it,
+        // setCurrent hands the keyboard back with the result.
         inspector.onFinishEditing = { [weak self] in
             guard let self, let window else { return }
             if !window.makeFirstResponder(instanceOutline) { window.makeFirstResponder(nil) }
@@ -222,7 +225,14 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
         current = isCurrent
         // Before the outline is disabled, so a discarded draft can hand it the focus.
         if !isCurrent { inspector.disableEditing() }
+        // Disabling the outline gives its keyboard focus to the window. The result hands it back
+        // unless the focus has moved on since.
+        if !isCurrent, let window, window.firstResponder === instanceOutline { outlineLostFocus = true }
         instanceOutline.isEnabled = isCurrent
+        if isCurrent, outlineLostFocus {
+            outlineLostFocus = false
+            if let window, window.firstResponder === window { window.makeFirstResponder(instanceOutline) }
+        }
         consoleHeading.stringValue = !isCurrent && result != nil ? "Evaluation Console · Out of Date" : "Evaluation Console"
         diagnosticMenu.isEnabled = isCurrent && !(result?.diagnostics.isEmpty ?? true)
         candidateList.isEnabled = isCurrent
@@ -514,7 +524,8 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
     /// selection after an evaluation stays quiet.
     private var announcedSelection: (title: String, property: String)?
 
-    var onCommit: ((String) -> Void)?
+    /// Applies typed text and returns whether the field is done with it.
+    var onCommit: ((String) -> Bool)?
     var onChoice: ((Int) -> Void)?
     /// Called when editing ends without the field keeping the focus.
     var onFinishEditing: (() -> Void)?
@@ -659,9 +670,12 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
-        // Only Return applies a value. Tab or a click elsewhere leaves the evaluated one.
+        // Only Return applies a value. Tab or a click elsewhere leaves the evaluated one, and
+        // drops any message about the discarded text.
         let movement = notification.userInfo?["NSTextMovement"] as? Int
-        if movement != NSTextMovement.return.rawValue { field.stringValue = committedValue }
+        guard movement != NSTextMovement.return.rawValue else { return }
+        field.stringValue = committedValue
+        showMessage(inspection?.detail ?? "")
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -671,14 +685,20 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
             showMessage(inspection?.detail ?? "")
         case #selector(NSResponder.insertNewline(_:)):
             // Read the typed text here: ending the edit puts the evaluated value back.
-            onCommit?(textView.string)
+            apply(textView.string)
         default:
             return false
         }
         return true
     }
 
-    @objc private func commit() { onCommit?(field.currentEditor()?.string ?? field.stringValue) }
+    /// The field's action, which VoiceOver's press sends.
+    @objc private func commit() { apply(field.currentEditor()?.string ?? field.stringValue) }
+
+    /// An applied or unchanged value ends the edit; a rejected one stays to be corrected.
+    private func apply(_ text: String) {
+        if onCommit?(text) == true { discardDraft() }
+    }
 
     #if DEBUG
     func focusFieldForDemo() { window?.makeFirstResponder(field) }
@@ -687,6 +707,7 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
         let editing = field.currentEditor().map { " editing \"\($0.string)\"" } ?? ""
         return "\(isHidden ? "hidden" : "shown") field \"\(field.stringValue)\"\(editing)"
             + "\(field.isEnabled ? "" : " disabled") empty hint \(empty.isHidden ? "hidden" : "shown")"
+            + " detail \"\(detail.isHidden ? "" : detail.stringValue)\""
     }
     #endif
     @objc private func changeProperty() {
