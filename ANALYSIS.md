@@ -195,6 +195,13 @@ deployment target against the macOS 14 target, and a workspace rewrite that
 predates #133, #138, #142, #146, #159 and #163). #128's standard app menu
 items and View > Show Toolbar were ported.
 
+Afterwards the owner allowed macOS 26 and chose #178's icon over #140's.
+#183 raised the minimum to macOS 26, #184 moved #178's artwork into the
+existing icon pipeline, and #185 and #186 ported #128's pane commands and
+inspector editing onto the current window. #128's `NSSplitViewController`
+rewrite, larger window, source status footer and Camera toolbar menu were
+left out; the PR descriptions give the reasons.
+
 Deferred review suggestions: the final icon reviews suggested a larger
 transparent macOS icon margin and clearer wording about local renderer version
 sensitivity. Both are minor polish items left for a follow-up after two
