@@ -12,10 +12,11 @@ All notable changes to this project are documented here. The format follows
   brace lines up with its block, Tab and Shift-Tab indent with the file's
   own step, and Edit gains Shift Right and Shift Left (Command-] and
   Command-[), Comment Selection (Command-/), Go to Line (Command-L), Find
-  Next, Find Previous and Use Selection for Find. Each command is one undo
-  step.
-- Command-drag a number in the source to scrub it: Shift steps by 10 and
-  Option by 0.1. The preview follows, and one Undo restores the number.
+  Next, Find Previous and Use Selection for Find. Each editing command is one
+  undo step.
+- Command-drag a number in the source to scrub it by its last decimal place.
+  Shift takes steps ten times larger and Option ten times smaller. The preview
+  follows, and one Undo restores the number.
 - View > Wrap Lines and View > Editor Font.
 - A status bar under the source shows line and column, the selection size,
   the encoding and line endings, and a syntax error count. The count and
