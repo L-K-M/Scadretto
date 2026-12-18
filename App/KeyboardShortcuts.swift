@@ -27,6 +27,7 @@ final class KeyboardShortcutsController: NSWindowController {
         Shortcut(section: "Editing", action: "Scrub a number in the source", keys: "Command-drag; Shift ×10, Option ×0.1"),
         Shortcut(section: "Editing", action: "Undo", keys: "⌘Z"),
         Shortcut(section: "Editing", action: "Redo", keys: "⇧⌘Z"),
+        Shortcut(section: "Editing", action: "Next Syntax Error", keys: "⌘'"),
         Shortcut(section: "Editing", action: "Find…", keys: "⌘F"),
         Shortcut(section: "Editing", action: "Find and Replace…", keys: "⌥⌘F"),
         Shortcut(section: "Editing", action: "Find Next / Find Previous", keys: "⌘G / ⇧⌘G"),
