@@ -136,7 +136,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         toWriter writer: @escaping @Sendable ((@Sendable () -> Void)?) -> Void
     ) {
         io.withLock { $0.otherWriter = true }
-        super.relinquishPresentedItem(toWriter: { reacquirer in
+        super.relinquishPresentedItem(toWriter: { [weak self] reacquirer in
             writer { [weak self] in
                 self?.io.withLock { $0.otherWriter = false }
                 reacquirer?()
@@ -802,6 +802,8 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         }
         let choice = propertyChoices[selectedIndex]
         propertyChoiceID = choice.id
+        inspection.target = DiameterInspection.Target(scene: result.requestID, instance: instance.id,
+                                                      property: choice.id)
         inspection.property = choice.title
         inspection.fieldIdentifier = choice.fieldIdentifier
         showProperty(choice, selection: selection, result: result, instances: byID,
@@ -1075,6 +1077,13 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
         }
     }
 
+    /// Edit > Undo and Redo for the source history, which the app's own Undo and Redo use when no
+    /// other text field has the keyboard. A scrub's open group cannot be undone until it ends.
+    var canUndoSource: Bool { sourceGesture == nil && (typingEnd != nil || history.canUndo) }
+    var canRedoSource: Bool { sourceGesture == nil && history.canRedo }
+    var undoSourceTitle: String { typingEnd != nil ? "Undo Typing" : history.undoMenuItemTitle }
+    var redoSourceTitle: String { history.redoMenuItemTitle }
+
     @IBAction func undoSource(_ sender: Any?) {
         // Undo inside a gesture's open group would raise, so it waits for the gesture to end.
         guard sourceGesture == nil else { return }
@@ -1165,20 +1174,13 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
             return viewport.canCompare && !viewport.isDraggingHandle
         }
         if item.action == #selector(exportSTL(_:)) { return canExportSTL }
-        if item.action == #selector(undoSource(_:)) || item.action == #selector(redoSource(_:)),
-           sourceGesture != nil {
-            return false
-        }
         if item.action == #selector(undoSource(_:)) {
-            let typing = typingEnd != nil
-            if let menu = item as? NSMenuItem {
-                menu.title = typing ? "Undo Typing" : history.undoMenuItemTitle
-            }
-            return typing || history.canUndo
+            (item as? NSMenuItem)?.title = undoSourceTitle
+            return canUndoSource
         }
         if item.action == #selector(redoSource(_:)) {
-            if let menu = item as? NSMenuItem { menu.title = history.redoMenuItemTitle }
-            return history.canRedo
+            (item as? NSMenuItem)?.title = redoSourceTitle
+            return canRedoSource
         }
         if item.action == #selector(revertToLastSaved(_:)) {
             return fileURL != nil && (isDocumentEdited || hasUnautosavedChanges)

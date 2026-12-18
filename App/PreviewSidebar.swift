@@ -117,6 +117,8 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
 
         let instancesHeading = NSTextField(labelWithString: "Instances")
         instancesHeading.font = .boldSystemFont(ofSize: NSFont.smallSystemFontSize)
+        let propertiesHeading = NSTextField(labelWithString: "Properties")
+        propertiesHeading.font = instancesHeading.font
         consoleHeading.font = instancesHeading.font
         candidateList.setAccessibilityIdentifier("candidateList")
         candidateList.setAccessibilityLabel("Matching surface instances")
@@ -127,7 +129,8 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
         consoleSection.orientation = .vertical
         consoleSection.alignment = .leading
         consoleSection.spacing = 6
-        let panel = NSStackView(views: [instancesHeading, outlineScroll, candidateList, inspector, consoleSection])
+        let panel = NSStackView(views: [instancesHeading, outlineScroll, candidateList, propertiesHeading, inspector,
+                                       consoleSection])
         panel.orientation = .vertical
         panel.alignment = .leading
         panel.spacing = 6
@@ -145,9 +148,15 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
             consoleScroll.heightAnchor.constraint(equalTo: outlineScroll.heightAnchor, multiplier: 0.65),
             diagnosticMenu.widthAnchor.constraint(lessThanOrEqualTo: panel.widthAnchor),
             candidateList.widthAnchor.constraint(lessThanOrEqualTo: panel.widthAnchor),
-            inspector.widthAnchor.constraint(lessThanOrEqualTo: panel.widthAnchor),
+            inspector.widthAnchor.constraint(equalTo: panel.widthAnchor),
             filter.widthAnchor.constraint(lessThanOrEqualTo: panel.widthAnchor),
         ])
+        // A committed or discarded edit leaves the field, so Edit > Undo reaches the document's
+        // history again. The outline takes the keyboard unless an evaluation has disabled it.
+        inspector.onFinishEditing = { [weak self] in
+            guard let self, let window else { return }
+            if !window.makeFirstResponder(instanceOutline) { window.makeFirstResponder(nil) }
+        }
         setCurrent(false)
         rebuildDiagnostics()
         rebuildConsole()
@@ -211,11 +220,12 @@ final class PreviewSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
 
     func setCurrent(_ isCurrent: Bool) {
         current = isCurrent
+        // Before the outline is disabled, so a discarded draft can hand it the focus.
+        if !isCurrent { inspector.disableEditing() }
         instanceOutline.isEnabled = isCurrent
         consoleHeading.stringValue = !isCurrent && result != nil ? "Evaluation Console · Out of Date" : "Evaluation Console"
         diagnosticMenu.isEnabled = isCurrent && !(result?.diagnostics.isEmpty ?? true)
         candidateList.isEnabled = isCurrent
-        if !isCurrent { inspector.disableEditing() }
     }
 
     func showCandidates(_ ids: [UInt32]) {
@@ -467,7 +477,16 @@ private final class InstanceCell: NSTableCellView {
 }
 
 struct DiameterInspection {
+    /// The evaluated property a value belongs to. A refresh for the same target and value keeps
+    /// the text being typed; any other refresh discards it.
+    struct Target: Equatable {
+        let scene: UUID
+        let instance: UInt32
+        let property: String
+    }
+
     let title: String
+    var target: Target?
     var property = "Diameter"
     var fieldIdentifier = "diameterField"
     var choices: [String] = []
@@ -487,16 +506,18 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
     private let choices = NSPopUpButton()
     private let dimension = NSTextField(labelWithString: "Diameter")
     private let field = NSTextField()
+    private let empty = NSTextField(wrappingLabelWithString: "Select an instance or click the model to inspect its properties.")
     private let fieldRow = NSStackView()
     private let detail = NSTextField(wrappingLabelWithString: "")
     private var inspection: DiameterInspection?
-    private var originalFieldValue: String?
     /// The selection and property VoiceOver last heard about, so a refresh of the same
     /// selection after an evaluation stays quiet.
     private var announcedSelection: (title: String, property: String)?
 
     var onCommit: ((String) -> Void)?
     var onChoice: ((Int) -> Void)?
+    /// Called when editing ends without the field keeping the focus.
+    var onFinishEditing: (() -> Void)?
 
     init() {
         super.init(frame: .zero)
@@ -516,6 +537,8 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
         detail.textColor = .secondaryLabelColor
         detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         detail.setAccessibilityIdentifier("editStatus")
+        empty.textColor = .secondaryLabelColor
+        empty.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         choices.target = self
         choices.action = #selector(changeProperty)
         choices.setAccessibilityIdentifier("propertyChoice")
@@ -527,14 +550,20 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
         dimension.lineBreakMode = .byTruncatingTail
         dimension.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         fieldRow.addArrangedSubview(dimension)
+        field.cell = PropertyFieldCell(textCell: "")
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBezeled = true
+        field.drawsBackground = true
         field.target = self
         field.action = #selector(commit)
         field.delegate = self
         field.setAccessibilityIdentifier("diameterField")
         field.setAccessibilityLabel("Diameter in model units")
+        field.setAccessibilityHelp("Press Return to apply the value or Escape to discard it.")
         field.widthAnchor.constraint(equalToConstant: 72).isActive = true
         fieldRow.addArrangedSubview(field)
-        for view in [title, choices, binding, scope, fieldRow, detail] {
+        for view in [empty, title, choices, binding, scope, fieldRow, detail] {
             addArrangedSubview(view)
             view.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor).isActive = true
         }
@@ -544,9 +573,14 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { nil }
 
     func show(_ inspection: DiameterInspection?) {
+        // A refresh of the same evaluated value, such as a new frame, keeps the text being typed.
+        if self.inspection?.target != inspection?.target || self.inspection?.value != inspection?.value {
+            discardDraft()
+        }
         self.inspection = inspection
-        isHidden = inspection == nil
+        empty.isHidden = inspection != nil
         guard let inspection else {
+            for view in [title, choices, binding, scope, fieldRow, detail] { view.isHidden = true }
             setAccessibilityValue(nil)
             announcedSelection = nil
             return
@@ -578,7 +612,7 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
         dimension.stringValue = inspection.property
         field.setAccessibilityIdentifier(inspection.fieldIdentifier)
         field.setAccessibilityLabel(inspection.property)
-        field.stringValue = inspection.value.map { PropertyEntry.text(of: $0) } ?? ""
+        if field.currentEditor() == nil { field.stringValue = committedValue }
         field.isEnabled = inspection.writable
     }
 
@@ -591,6 +625,7 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
     }
 
     func disableEditing() {
+        discardDraft()
         choices.isEnabled = false
         field.isEnabled = false
     }
@@ -609,30 +644,78 @@ final class DiameterInspector: NSStackView, NSTextFieldDelegate {
         detail.isHidden = text.isEmpty
     }
 
-    func controlTextDidBeginEditing(_ notification: Notification) {
-        guard let fieldEditor = notification.userInfo?["NSFieldEditor"] as? NSTextView else { return }
-        fieldEditor.allowsUndo = false
-        originalFieldValue = field.stringValue
+    /// The evaluated value as the field shows it.
+    private var committedValue: String {
+        inspection?.value.map { PropertyEntry.text(of: $0) } ?? ""
     }
 
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
-        if let originalFieldValue {
-            textView.string = originalFieldValue
-            field.stringValue = originalFieldValue
+    /// Ends any typing in the field and shows the evaluated value again.
+    private func discardDraft() {
+        if field.currentEditor() != nil {
+            field.abortEditing()
+            onFinishEditing?()
         }
-        self.originalFieldValue = nil
-        field.abortEditing()
-        showMessage(inspection?.detail ?? "")
-        return true
+        field.stringValue = committedValue
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
-        originalFieldValue = nil
+        // Only Return applies a value. Tab or a click elsewhere leaves the evaluated one.
+        let movement = notification.userInfo?["NSTextMovement"] as? Int
+        if movement != NSTextMovement.return.rawValue { field.stringValue = committedValue }
     }
 
-    @objc private func commit() { onCommit?(field.stringValue) }
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.cancelOperation(_:)):
+            discardDraft()
+            showMessage(inspection?.detail ?? "")
+        case #selector(NSResponder.insertNewline(_:)):
+            // Read the typed text here: ending the edit puts the evaluated value back.
+            onCommit?(textView.string)
+        default:
+            return false
+        }
+        return true
+    }
+
+    @objc private func commit() { onCommit?(field.currentEditor()?.string ?? field.stringValue) }
+
+    #if DEBUG
+    func focusFieldForDemo() { window?.makeFirstResponder(field) }
+
+    var demoDescription: String {
+        let editing = field.currentEditor().map { " editing \"\($0.string)\"" } ?? ""
+        return "\(isHidden ? "hidden" : "shown") field \"\(field.stringValue)\"\(editing)"
+            + "\(field.isEnabled ? "" : " disabled") empty hint \(empty.isHidden ? "hidden" : "shown")"
+    }
+    #endif
     @objc private func changeProperty() {
         onChoice?(choices.indexOfSelectedItem)
+    }
+}
+
+/// Gives the property field its own field editor, so a draft has its own undo history.
+private final class PropertyFieldCell: NSTextFieldCell {
+    private let editor: PropertyFieldEditor = {
+        let editor = PropertyFieldEditor(usingTextLayoutManager: false)
+        editor.isFieldEditor = true
+        editor.allowsUndo = true
+        return editor
+    }()
+
+    override func fieldEditor(for controlView: NSView) -> NSTextView? { editor }
+}
+
+/// Undo while typing a value steps back through the draft. Only Return writes the value, as one
+/// change in the document's history; the draft's own steps end with the edit.
+private final class PropertyFieldEditor: NSTextView {
+    private let draftHistory = UndoManager()
+
+    override var undoManager: UndoManager? { draftHistory }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        draftHistory.removeAllActions()
+        return true
     }
 }

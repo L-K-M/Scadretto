@@ -44,6 +44,9 @@ All notable changes to this project are documented here. The format follows
 - An Evaluate Preview toolbar button, and View > Customize Toolbar.
 - A spinner beside the preview status once an evaluation takes longer than
   1.5 seconds.
+- The inspector names its section Properties and, with nothing selected,
+  says how to select something. Open Recent shows the folder of files that
+  share a name.
 
 ### Changed
 
@@ -69,6 +72,11 @@ All notable changes to this project are documented here. The format follows
   showing replacement characters.
 - Opening a recent file that has moved or been deleted reports the error
   instead of doing nothing.
+- Undo while typing a value in the inspector steps back through the typing
+  instead of undoing the last change to the source, and so does Undo in the
+  find bar and the Go to Line sheet. A value being typed survives a new
+  frame, and leaving the field without Return shows the evaluated value
+  again.
 
 ## [0.2.0] - 2026-12-17
 
