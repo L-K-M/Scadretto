@@ -23,6 +23,7 @@
 		5CADE77A0B1C4D2E9F00A101 /* KnockoutSounds.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CADE77A0B1C4D2E9F00A102 /* KnockoutSounds.swift */; };
 		5CADE77A0B1C4D2E9F00A103 /* DemoScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CADE77A0B1C4D2E9F00A104 /* DemoScript.swift */; };
 		C7D1A0C0D3B24F0E9A6C1F51 /* SyntaxTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D1A0C0D3B24F0E9A6C1F52 /* SyntaxTheme.swift */; };
+		C7D1A0C0D3B24F0E9A6C1F41 /* DocumentWindowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D1A0C0D3B24F0E9A6C1F42 /* DocumentWindowLayout.swift */; };
 		610C5A67DCDCC16EDF58A097 /* PreviewWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0423D8B38A0739716E934E2 /* PreviewWorkspace.swift */; };
 		69926DA9DECD33CC429B2E09 /* ScadrettoCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0D6AEED0CB0DC0C3D2A11CFC /* ScadrettoCore */; };
 		7510EDA39840F4E6811C4D6B /* SourceWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F3D6412F155EB359337E727 /* SourceWindowController.swift */; };
@@ -74,6 +75,7 @@
 		5CADE77A0B1C4D2E9F00A102 /* KnockoutSounds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KnockoutSounds.swift; sourceTree = "<group>"; };
 		5CADE77A0B1C4D2E9F00A104 /* DemoScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoScript.swift; sourceTree = "<group>"; };
 		C7D1A0C0D3B24F0E9A6C1F52 /* SyntaxTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyntaxTheme.swift; sourceTree = "<group>"; };
+		C7D1A0C0D3B24F0E9A6C1F42 /* DocumentWindowLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentWindowLayout.swift; sourceTree = "<group>"; };
 		E0423D8B38A0739716E934E2 /* PreviewWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewWorkspace.swift; sourceTree = "<group>"; };
 		E8E477BFBAF95B1641A1F784 /* editor-bom-crlf.scad */ = {isa = PBXFileReference; path = "editor-bom-crlf.scad"; sourceTree = "<group>"; };
 		EC5FDCF42FE991552F3F3E1B /* ScadrettoUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScadrettoUITests.swift; sourceTree = "<group>"; };
@@ -118,6 +120,7 @@
 				5CADE77A0B1C4D2E9F00A102 /* KnockoutSounds.swift */,
 				5CADE77A0B1C4D2E9F00A104 /* DemoScript.swift */,
 				C7D1A0C0D3B24F0E9A6C1F52 /* SyntaxTheme.swift */,
+				C7D1A0C0D3B24F0E9A6C1F42 /* DocumentWindowLayout.swift */,
 				5E77A1C0D3B24F0E9A6C1F02 /* PreviewSettings.swift */,
 				3D0A5E1C0B7F4A2E9C6D1F02 /* ThreeDMouse.swift */,
 				3D0A5E1C0B7F4A2E9C6D1F03 /* Scadretto.entitlements */,
@@ -321,6 +324,7 @@
 				5CADE77A0B1C4D2E9F00A101 /* KnockoutSounds.swift in Sources */,
 				5CADE77A0B1C4D2E9F00A103 /* DemoScript.swift in Sources */,
 				C7D1A0C0D3B24F0E9A6C1F51 /* SyntaxTheme.swift in Sources */,
+				C7D1A0C0D3B24F0E9A6C1F41 /* DocumentWindowLayout.swift in Sources */,
 				5E77A1C0D3B24F0E9A6C1F01 /* PreviewSettings.swift in Sources */,
 				3D0A5E1C0B7F4A2E9C6D1F01 /* ThreeDMouse.swift in Sources */,
 				610C5A67DCDCC16EDF58A097 /* PreviewWorkspace.swift in Sources */,
