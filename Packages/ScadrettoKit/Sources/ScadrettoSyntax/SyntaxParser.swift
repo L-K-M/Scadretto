@@ -73,6 +73,14 @@ private final class ParserHandle {
 public actor SyntaxParser {
     private let parser = ParserHandle()
     private var lastBytes: Data?
+    /// Kept so the next parse can reuse unchanged subtrees. The source bytes
+    /// stay alive in `lastBytes`, which tree-sitter requires of the caller.
+    /// An owning handle: replacing or clearing it deletes the native tree, so
+    /// a parse that fails or cannot reuse it cannot leak or leave it edited.
+    private var lastTree: TreeHandle?
+    /// BOM length of the cached tree's parsed content. A changed BOM shifts the
+    /// content handed to tree-sitter, so reuse is limited to equal starts.
+    private var lastParsedStart = 0
     private var lastRanges: [SyntaxRange] = []
     private var lastCalls: [SyntaxCall] = []
     private var lastExpressions: [Range<Int>] = []
@@ -88,16 +96,49 @@ public actor SyntaxParser {
             let start = source.buffer.bomLength
             let length = raw.count - start
             guard length <= UInt32.max else { throw SyntaxError.sourceTooLarge }
+            let previous: OpaquePointer?
+            if let cached = lastTree?.pointer, let oldBytes = lastBytes, lastParsedStart == start {
+                previous = cached
+                // The cached tree still describes the old content, so it must be
+                // edited to the new bytes before tree-sitter can reuse it.
+                var edit = Self.inputEdit(oldContent: oldBytes.subdata(in: start..<oldBytes.count),
+                                          newContent: raw.subdata(in: start..<raw.count))
+                withUnsafeMutablePointer(to: &edit) { ts_tree_edit(cached, $0) }
+            } else {
+                // The cached tree cannot be reused (for example the BOM length
+                // changed). Release it here instead of leaking it when the new
+                // tree replaces the reference below.
+                lastTree = nil
+                previous = nil
+            }
             let tree = raw.withUnsafeBytes { bytes in
                 if let base = bytes.bindMemory(to: CChar.self).baseAddress {
-                    return ts_parser_parse_string(parser.pointer, nil, base + start, UInt32(length))
+                    return ts_parser_parse_string(parser.pointer, previous, base + start, UInt32(length))
                 }
-                return "".withCString { ts_parser_parse_string(parser.pointer, nil, $0, 0) }
+                return "".withCString { ts_parser_parse_string(parser.pointer, previous, $0, 0) }
             }
-            guard let tree else { throw SyntaxError.parseFailed }
-            defer { ts_tree_delete(tree) }
-            let records = try Self.collect(ts_tree_root_node(tree), bomLength: start)
+            guard let tree else {
+                // The cached tree has just been edited and did not yield a
+                // result; drop it so a later parse cannot build on it.
+                lastTree = nil
+                throw SyntaxError.parseFailed
+            }
+            let records: (ranges: [SyntaxRange], calls: [SyntaxCall], expressions: [Range<Int>],
+                           moduleNames: [Range<Int>])
+            do {
+                records = try Self.collect(ts_tree_root_node(tree), bomLength: start)
+            } catch {
+                // A cancelled walk leaves no usable tree behind; the next parse starts clean.
+                ts_tree_delete(tree)
+                lastTree = nil
+                lastBytes = nil
+                throw error
+            }
+            // Collect copied every range into fresh arrays, so replacing the
+            // cache releases the retiring tree immediately.
+            lastTree = TreeHandle(tree)
             lastBytes = raw
+            lastParsedStart = start
             lastRanges = records.ranges
             lastCalls = records.calls
             lastExpressions = records.expressions
@@ -106,6 +147,52 @@ public actor SyntaxParser {
         return SyntaxSnapshot(documentID: source.documentID, revision: source.revision,
                               ranges: lastRanges, calls: lastCalls, expressions: lastExpressions,
                               moduleNames: lastModuleNames)
+    }
+
+    /// The minimal edit between two versions of the same parsed content: the
+    /// common prefix, the replaced middle, and the common suffix. Tree-sitter
+    /// needs this before it will reuse a cached tree for new bytes.
+    private static func inputEdit(oldContent: Data, newContent: Data) -> TSInputEdit {
+        let oldBytes = Array(oldContent)
+        let newBytes = Array(newContent)
+        var prefix = 0
+        while prefix < oldBytes.count, prefix < newBytes.count, oldBytes[prefix] == newBytes[prefix] {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < oldBytes.count - prefix, suffix < newBytes.count - prefix,
+              oldBytes[oldBytes.count - 1 - suffix] == newBytes[newBytes.count - 1 - suffix] {
+            suffix += 1
+        }
+        return TSInputEdit(
+            start_byte: UInt32(prefix),
+            old_end_byte: UInt32(oldBytes.count - suffix),
+            new_end_byte: UInt32(newBytes.count - suffix),
+            start_point: point(of: prefix, in: oldBytes),
+            old_end_point: point(of: oldBytes.count - suffix, in: oldBytes),
+            new_end_point: point(of: newBytes.count - suffix, in: newBytes))
+    }
+
+    /// Row and byte column of a byte offset, counting `\n` as the line break.
+    private static func point(of byte: Int, in bytes: [UInt8]) -> TSPoint {
+        var row = 0
+        var column = 0
+        for index in 0..<byte {
+            if bytes[index] == 0x0A { row += 1; column = 0 } else { column += 1 }
+        }
+        return TSPoint(row: UInt32(row), column: UInt32(column))
+    }
+
+    private final class TreeHandle {
+        let pointer: OpaquePointer
+
+        init(_ pointer: OpaquePointer) {
+            self.pointer = pointer
+        }
+
+        deinit {
+            ts_tree_delete(pointer)
+        }
     }
 
     private static func collect(_ root: TSNode, bomLength: Int) throws
