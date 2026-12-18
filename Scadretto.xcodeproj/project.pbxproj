@@ -402,7 +402,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ch.lkmc.Scadretto;
 				SDKROOT = macosx;
 				SWIFT_OBJC_BRIDGING_HEADER = App/ScadrettoDocumentBase.h;
@@ -549,7 +549,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ch.lkmc.Scadretto;
 				SDKROOT = macosx;
 				SWIFT_OBJC_BRIDGING_HEADER = App/ScadrettoDocumentBase.h;
