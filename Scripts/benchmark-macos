@@ -55,6 +55,7 @@ TEST_RUNNER_SCADRETTO_BENCHMARK_DIR="$out" "${xcode[@]}" -parallel-testing-enabl
   -only-testing:ScadrettoUITests/ScadrettoUITests/testBenchmarkPlateCommitToFrame \
   -only-testing:ScadrettoUITests/ScadrettoUITests/testBenchmarkOrbitAndDragFrames \
   -only-testing:ScadrettoUITests/ScadrettoUITests/testBenchmarkTypingWhileWorkerIsBusy \
+  -only-testing:ScadrettoUITests/ScadrettoUITests/testBenchmarkTypingInALargeSource \
   test-without-building > "$out/ui-tests.log" 2>&1 || tests=$?
 
 # Cancellation and cleanup: end the app three ways during a long evaluation, then look for

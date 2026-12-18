@@ -4,7 +4,8 @@
 Usage: Scripts/benchmark-report DIRECTORY
 
 DIRECTORY holds the JSON-lines logs that the app writes with `-ScadrettoTimingLog`:
-plate-commits.jsonl, orbit-plate.jsonl, orbit-stress.jsonl and typing-busy.jsonl. The report
+plate-commits.jsonl, orbit-plate.jsonl, orbit-stress.jsonl, typing-busy.jsonl and
+typing-large.jsonl. The report
 follows the performance section of plan/06-Verification-and-Release.md and prints Markdown.
 Percentiles use the nearest-rank method.
 """
@@ -142,6 +143,21 @@ def main():
     out.append("|---|---|---|---|---|")
     out.append(row("Edit handling", handling))
     out.append(f"\nStale accepted results: {stale_acceptances(typing)}")
+
+    large = load(directory / "typing-large.jsonl")
+    keystrokes = [sample["handlingMs"] for sample in large
+                  if sample["kind"] == "commit" and sample.get("label") == "Typing"]
+    painting = [sample["ms"] for sample in large if sample["kind"] == "syntaxPaint"]
+    out.append("")
+    out.append("## Typing at the end of a 20,000-line source")
+    out.append("")
+    out.append("Main-thread handling of each committed keystroke, and of each syntax repaint after a parse. "
+               "Target: p95 under 16 ms each.")
+    out.append("")
+    out.append("| Interval | Samples | p50 | p95 | Max |")
+    out.append("|---|---|---|---|---|")
+    out.append(row("Edit handling", keystrokes))
+    out.append(row("Syntax repaint", painting))
     print("\n".join(out))
 
 
