@@ -93,7 +93,7 @@ disabled, moves the selection, edits a diameter and closes one window.
 
 The local run used a Mac16,9 with Apple M4 Max and 36 GiB RAM, macOS
 27.0.1 (26A434), Xcode 27.2 (27B52), SDK 27.2 and Metal Toolchain 27B47.
-The signed target deploys to arm64 macOS 14. The minimum-OS launch and
+The signed target deployed to arm64 macOS 14 at the time; it now targets macOS 26. The minimum-OS launch and
 physical trackpad, Retina and VoiceOver checks are later release gates.
 
 ```sh

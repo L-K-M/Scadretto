@@ -1,8 +1,10 @@
 # CI/CD
 
 Scadretto starts with the [macOS engine spike](plan/05-Milestones.md#m0--prove-the-engine-on-a-mac).
-The supported target is macOS 14 or later on Apple silicon. Record the exact
-Xcode, SDK, CMake and engine revisions in M0.
+The supported target is macOS 26 or later on Apple silicon. Building it needs
+Xcode 26 or later. The OpenSCAD worker keeps its own lower deployment target,
+`ENGINE_MACOS_TARGET` in `Engine/upstream.lock`. M0 records the original
+Xcode, SDK, CMake and engine revisions.
 
 ## Development
 

@@ -1,10 +1,10 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 
 import PackageDescription
 
 let package = Package(
     name: "ScadrettoKit",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v26)],
     products: [
         .library(name: "ScadrettoCore", targets: ["ScadrettoCore"]),
         .library(name: "ScadrettoSyntax", targets: ["ScadrettoSyntax"]),

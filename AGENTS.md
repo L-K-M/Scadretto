@@ -8,8 +8,8 @@ for repository checks and entry points.
 
 ## Architecture and verification
 
-- Target Apple silicon and macOS 14 or later. M0 records the Xcode, SDK, CMake
-  and engine pins. Use the shared `Scadretto` scheme and the local
+- Target Apple silicon and macOS 26 or later. M0 records the original Xcode,
+  SDK, CMake and engine pins. Use the shared `Scadretto` scheme and the local
   `Packages/ScadrettoKit` package described in the plan.
 - Bundle and type identifiers live under `ch.lkmc`: the app is
   `ch.lkmc.Scadretto` and the OpenSCAD type is `ch.lkmc.scadretto.scad`.

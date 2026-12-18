@@ -18,4 +18,4 @@ directory and fails if any checked-in PNG differs from the master.
 The comparison is byte-exact against a fresh AppKit/`sips` render, so a macOS
 update on the CI runner can make it fail with no change in the repo. If that
 happens, re-render the icons on the matching macOS version and commit the new
-PNGs. CI uses the pinned `macos-15` runner image.
+PNGs. CI uses the pinned `macos-26` runner image.
