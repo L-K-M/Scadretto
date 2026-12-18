@@ -52,7 +52,7 @@ HEAD and must correspond to the binaries.
 ## Checks in both modes
 
 - Every Mach-O file is arm64 only, reports a minimum macOS no newer than
-  `ENGINE_MACOS_TARGET` (14.0) with `vtool -show-build`, links only system
+  the app executable's own minimum with `vtool -show-build`, links only system
   libraries or `@rpath`, `@executable_path` and `@loader_path` paths, and has
   only relative run paths or the system Swift runtime's `/usr/lib/swift`.
 - `codesign --verify --strict` passes for each file and for the whole app.
@@ -181,5 +181,5 @@ starts.
 |---|---|
 | Developer ID signing, notarization, stapling and `spctl` | The owner's Developer ID Application certificate and notary account in the `distribution` environment, then a version tag |
 | Clean-Mac install of the quarantined, notarized image | A supported Mac without Homebrew or developer tools, and the image downloaded from the draft release |
-| macOS 14 | A Mac or virtual machine running macOS 14 |
+| Oldest supported macOS | A Mac or virtual machine running macOS 26 |
 | Application license and publication | The owner's decision |
