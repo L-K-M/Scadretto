@@ -49,3 +49,29 @@ import ScadrettoCore
     #expect(NumberScrub(literal: "--1", allowsNegative: true) == nil)
     #expect(NumberScrub(literal: "1-2", allowsNegative: true) == nil)
 }
+
+@Test func scrubPreservesDigitsBeyondBinaryFloatingPointPrecision() throws {
+    let integer = try #require(NumberScrub(literal: "9007199254740993", allowsNegative: true))
+    #expect(integer.text(afterDragOf: 0) == "9007199254740993")
+    #expect(integer.text(afterDragOf: 4) == "9007199254740994")
+    #expect(integer.text(afterDragOf: -4) == "9007199254740992")
+    #expect(integer.text(afterDragOf: 4, precision: .fine) == "9007199254740993.1")
+    let precise = try #require(NumberScrub(literal: "10000.000000000001", allowsNegative: true))
+    #expect(precise.text(afterDragOf: 4) == "10000.000000000002")
+    #expect(precise.text(afterDragOf: -4) == "10000.000000000000")
+    #expect(precise.text(afterDragOf: 4, precision: .coarse) == "10000.000000000011")
+    let negative = try #require(NumberScrub(literal: "-9007199254740993.50", allowsNegative: true))
+    #expect(negative.text(afterDragOf: 4) == "-9007199254740993.49")
+}
+
+@Test func dragEditsCompareDecimalValuesAndIgnoreSpellingOnlyChanges() throws {
+    let start = try #require(NumberScrub(literal: "9007199254740992", allowsNegative: true))
+    #expect(start.replacement(for: "9007199254740992", afterDragOf: 4) == "9007199254740993")
+    #expect(start.replacement(for: "9007199254740993", afterDragOf: 0) == "9007199254740992")
+    #expect(start.replacement(for: "9007199254740992", afterDragOf: 0, precision: .fine) == nil)
+    let fraction = try #require(NumberScrub(literal: ".50", allowsNegative: true))
+    #expect(fraction.replacement(for: ".50", afterDragOf: 3) == nil)
+    #expect(fraction.text(afterDragOf: -200) == "0.00")
+    #expect(fraction.text(afterDragOf: 4, precision: .fine) == "0.501")
+    #expect(NumberScrub(literal: "123456789012345678901234567890123456789123", allowsNegative: true) == nil)
+}
