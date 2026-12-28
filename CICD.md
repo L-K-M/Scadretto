@@ -6,6 +6,10 @@ Xcode 26 or later. The OpenSCAD worker keeps its own lower deployment target,
 `ENGINE_MACOS_TARGET` in `Engine/upstream.lock`. M0 records the original
 Xcode, SDK, CMake and engine revisions.
 
+**Mac jobs.** GitHub has few Mac machines, so the Mac jobs run only for releases and
+when started by hand (`gh workflow run ci.yml --ref <branch>`). On pull requests and
+pushes to `main` they are skipped.
+
 ## Development
 
 On an Apple silicon development Mac, select a full Xcode installation and
