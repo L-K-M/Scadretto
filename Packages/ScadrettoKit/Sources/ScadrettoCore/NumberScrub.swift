@@ -24,7 +24,10 @@ public struct NumberScrub: Equatable, Sendable {
 
     /// Nil for a literal it cannot step exactly, such as one in exponent notation.
     public init?(literal: String, allowsNegative: Bool) {
-        guard !literal.isEmpty, literal.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }),
+        // Changing precision mid-drag starts from the last written value,
+        // which can include a minus sign after crossing zero.
+        let magnitude = allowsNegative && literal.hasPrefix("-") ? literal.dropFirst() : literal[...]
+        guard !magnitude.isEmpty, magnitude.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }),
               literal.filter({ $0 == "." }).count <= 1, let value = Double(literal), value.isFinite else {
             return nil
         }
