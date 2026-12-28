@@ -1646,6 +1646,35 @@ final class ScadrettoUITests: XCTestCase {
     }
 
     @MainActor
+    func testCaretTracksMiddleLineWhileAnotherWindowIndents() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Lines.scad")
+        try Data("ab\ncd\nef".utf8).write(to: url)
+        let editor = open(url, in: app)
+        editor.click()
+        editor.typeKey(.upArrow, modifierFlags: .command)
+        for _ in 0..<4 { editor.typeKey(.rightArrow, modifierFlags: []) }
+        let first = app.windows.matching(NSPredicate(format: "title == %@", "Lines.scad")).firstMatch
+        let caret = first.staticTexts["caretStatus"]
+        waitForText("Ln 2, Col 2", in: caret)
+
+        choose("New Window", from: "File", in: app)
+        let second = app.windows.matching(NSPredicate(format: "title == %@", "Lines.scad (2)")).firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        let other = second.textViews["sourceEditor"]
+        other.click()
+        other.typeKey("a", modifierFlags: .command)
+        choose("Shift Right", from: "Edit", in: app)
+        waitForText("    ab\n    cd\n    ef", in: editor)
+        waitForText("Ln 2, Col 6", in: caret)
+        choose("Undo Shift Right", from: "Edit", in: app)
+        waitForText("Ln 2, Col 2", in: caret)
+    }
+
+    @MainActor
     func testTwoWindowsOfOneDocumentShareTextUndoAndSelectionSafely() throws {
         let app = launch()
         defer { app.terminate() }
