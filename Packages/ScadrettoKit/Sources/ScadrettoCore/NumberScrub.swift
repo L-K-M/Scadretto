@@ -16,7 +16,9 @@ public struct NumberScrub: Equatable, Sendable {
         case normal, coarse, fine
     }
 
+    // Keep the public approximation for callers, but never write it back to source.
     public let value: Double
+    private let exactValue: Decimal
     public let decimals: Int
     /// Whether the value may pass below zero. A literal written after a minus sign stays at or
     /// above zero, so `x - 1` never becomes `x - -1`.
@@ -32,32 +34,54 @@ public struct NumberScrub: Equatable, Sendable {
             return nil
         }
         let decimals = literal.split(separator: ".", omittingEmptySubsequences: false).dropFirst().first?.count ?? 0
-        guard decimals <= Self.maximumDecimals else { return nil }
+        guard decimals <= Self.maximumDecimals,
+              let exact = Decimal(string: literal, locale: Self.locale) else { return nil }
+        // Decimal can round very long inputs during parsing. Decline those
+        // literals instead of changing their low digits on the first drag.
+        let digits = magnitude.filter { $0 != "." }.drop(while: { $0 == "0" })
+        let parsed = Self.written(abs(exact), places: decimals)
+            .filter { $0 != "." }.drop(while: { $0 == "0" })
+        guard digits == parsed else { return nil }
+        self.exactValue = exact
         self.value = value
         self.decimals = decimals
         self.allowsNegative = allowsNegative
     }
 
+    private static let locale = Locale(identifier: "en_US_POSIX")
+
+    /// Only create an edit if the value changed. A precision switch by itself
+    /// should leave the original spelling and undo history alone.
+    public func replacement(for current: String, afterDragOf points: Double,
+                            precision: Precision = .normal) -> String? {
+        let next = text(afterDragOf: points, precision: precision)
+        return Decimal(string: current, locale: Self.locale) == Decimal(string: next, locale: Self.locale)
+            ? nil : next
+    }
+
     /// The literal to write after a drag of `points` horizontal points from where it started.
     public func text(afterDragOf points: Double, precision: Precision = .normal) -> String {
-        let places: Int
-        let unit: Double
-        switch precision {
-        case .normal:
-            places = decimals
-            unit = pow(10, -Double(decimals))
-        case .coarse:
-            places = decimals
-            unit = 10 * pow(10, -Double(decimals))
-        case .fine:
-            places = min(decimals + 1, Self.maximumDecimals)
-            unit = pow(10, -Double(places))
+        let places = precision == .fine ? min(decimals + 1, Self.maximumDecimals) : decimals
+        guard let steps = Int(exactly: (points / Self.pointsPerStep).rounded(.towardZero)) else {
+            return Self.written(exactValue, places: places)
         }
-        let steps = (points / Self.pointsPerStep).rounded(.towardZero)
-        var proposed = value + steps * unit
-        if !allowsNegative { proposed = max(proposed, 0) }
-        let written = String(format: "%.\(places)f", proposed)
-        // A value that rounds to zero is written without a sign.
-        return Double(written) == 0 ? String(format: "%.\(places)f", 0.0) : written
+        let exponent = (precision == .coarse ? 1 : 0) - places
+        var delta = Decimal(sign: steps < 0 ? .minus : .plus, exponent: exponent,
+                            significand: Decimal(steps.magnitude))
+        var start = exactValue
+        var proposed = Decimal()
+        guard NSDecimalAdd(&proposed, &start, &delta, .plain) == .noError else {
+            return Self.written(exactValue, places: places)
+        }
+        return Self.written(allowsNegative ? proposed : max(proposed, 0), places: places)
+    }
+
+    private static func written(_ number: Decimal, places: Int) -> String {
+        var value = number
+        let text = NSDecimalString(&value, locale)
+        guard places > 0 else { return text }
+        let fraction = text.split(separator: ".").dropFirst().first
+        return text + (fraction == nil ? "." : "")
+            + String(repeating: "0", count: max(0, places - (fraction?.count ?? 0)))
     }
 }

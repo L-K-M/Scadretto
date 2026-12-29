@@ -1351,8 +1351,8 @@ private final class SourceTextView: NSTextView, SourceEditingActions {
             scrub.origin = x
             scrub.precision = precision
         }
-        let text = scrub.model.text(afterDragOf: x - scrub.origin, precision: precision)
-        if Double(text) != Double(scrub.text) {
+        if let text = scrub.model.replacement(for: scrub.text, afterDragOf: x - scrub.origin,
+                                              precision: precision) {
             // Another change, such as a reload from disk, ends the scrub rather than writing
             // over it.
             let current = string as NSString
