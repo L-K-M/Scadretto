@@ -36,3 +36,16 @@ import ScadrettoCore
     #expect(NumberScrub(literal: "", allowsNegative: true) == nil)
     #expect(NumberScrub(literal: ".5", allowsNegative: true)?.text(afterDragOf: 4) == "0.6")
 }
+
+@Test func switchingPrecisionKeepsTheNegativeValueAfterCrossingZero() throws {
+    let start = try #require(NumberScrub(literal: "1", allowsNegative: true))
+    let current = start.text(afterDragOf: -8)
+    #expect(current == "-1")
+    let rebased = try #require(NumberScrub(literal: current, allowsNegative: start.allowsNegative))
+    #expect(rebased.text(afterDragOf: 0, precision: .fine) == "-1.0")
+    #expect(rebased.text(afterDragOf: 4, precision: .fine) == "-0.9")
+    #expect(rebased.text(afterDragOf: -4, precision: .coarse) == "-11")
+    #expect(NumberScrub(literal: current, allowsNegative: false) == nil)
+    #expect(NumberScrub(literal: "--1", allowsNegative: true) == nil)
+    #expect(NumberScrub(literal: "1-2", allowsNegative: true) == nil)
+}
