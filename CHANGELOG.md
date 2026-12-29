@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Command-dragging a number leaves a literal alone when it has more digits
+  than can be stepped exactly, about 38.
+
+### Fixed
+
+- Replace All leaves the caret after the last replacement when the
+  replacements change the text's length.
+- Indenting or shifting several lines in one window keeps the caret and
+  selection in place in other windows of the same document.
+- Command-dragging a number across zero and then pressing or releasing Shift
+  or Option continues from the current value instead of jumping.
+- Command-dragging a number steps it exactly, also for very precise decimals
+  and very large integers.
+- Line comments keep their color in files with Windows line endings.
+- Zooming in very close no longer clips away the part of the model you zoom
+  in on.
+
 ## [0.3.0] - 2026-12-18
 
 Scadretto now requires macOS 26 or later.
