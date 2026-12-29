@@ -8,7 +8,12 @@ public enum TextReplacement {
     public static func caret(afterReplacing ranges: [NSRange], with replacements: [String]) -> NSRange? {
         guard ranges.count == replacements.count, !ranges.isEmpty else { return nil }
         guard let last = zip(ranges, replacements).max(by: { $0.0.location < $1.0.location }) else { return nil }
-        return NSRange(location: last.0.location + displayLength(of: last.1), length: 0)
+        // All ranges refer to the original display text, even when they arrive out of order.
+        var location = last.0.location + displayLength(of: last.1)
+        for (range, replacement) in zip(ranges, replacements) where range.location < last.0.location {
+            location += displayLength(of: replacement) - range.length
+        }
+        return NSRange(location: location, length: 0)
     }
 
     /// The UTF-16 length a replacement contributes to the display text, where
