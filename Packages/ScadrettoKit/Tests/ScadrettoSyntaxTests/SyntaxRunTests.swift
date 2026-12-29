@@ -42,3 +42,17 @@ import ScadrettoSyntax
     #expect(errors > 0)
     #expect(zip(runs, runs.dropFirst()).allSatisfy { NSMaxRange($0.range) <= $1.range.location })
 }
+
+@Test @MainActor func lineCommentsStopBeforeTheLineEnding() async throws {
+    let text = "\u{FEFF}// 🔧\r\ncube(2); // size\n// final"
+    let buffer = try SourceBuffer(bytes: Data(text.utf8))
+    let document = SourceDocument(buffer: buffer)
+    let syntax = try await SyntaxParser().parse(document.snapshot)
+    let expected = ["// 🔧", "// size", "// final"]
+    let comments = syntax.ranges.filter { $0.kind == .comment }
+    #expect(comments.map { String(decoding: buffer.bytes[$0.range], as: UTF8.self) } == expected)
+
+    let display = buffer.displayText as NSString
+    let runs = syntax.paintRuns(in: buffer).runs.filter { $0.kind == .comment }
+    #expect(runs.map { display.substring(with: $0.range) } == expected)
+}

@@ -251,6 +251,35 @@ final class ViewportMathTests: XCTestCase {
         }
     }
 
+    func testCloseZoomKeepsFocusInDepthRangeAndUnderCursor() throws {
+        // The triangle lies in the focus plane, with the cursor over its interior.
+        let mesh = ViewportMesh(positions: [
+            SIMD3(-0.0005, -0.0005, 0), SIMD3(0.0005, -0.0005, 0), SIMD3(0, 0.0005, 0),
+        ], indices: [0, 1, 2])
+        let upload = ViewportMeshUpload(mesh: mesh)
+        let anchor = CGPoint(x: 380, y: 280)
+
+        for ortho in [false, true] {
+            var camera = ViewportCamera()
+            camera.setStandardView(.top)
+            camera.frameAll(try XCTUnwrap(mesh.bounds), aspect: viewSize.width / viewSize.height)
+            let factory: (ViewportCamera) -> ViewportTransform = {
+                self.transform(for: $0, upload: upload, orthographic: ortho)
+            }
+            let target = try XCTUnwrap(factory(camera).worldPointOnFocusPlane(throughViewPoint: anchor))
+            for factor in [4.0, 2.0, 10.0] {
+                camera.zoom(factor: factor, anchoredAt: anchor, transform: factory)
+                let transform = factory(camera)
+                let point = try XCTUnwrap(transform.project(target))
+                XCTAssertTrue((0...1).contains(point.z), "depth \(point.z), orthographic \(ortho)")
+                XCTAssertEqual(point.x, anchor.x, accuracy: 1e-6)
+                XCTAssertEqual(point.y, anchor.y, accuracy: 1e-6)
+                let focus = transform.worldPointOnFocusPlane(throughViewPoint: anchor)
+                XCTAssertNotNil(focus)
+            }
+        }
+    }
+
     // MARK: Projection round-trip
 
     func testProjectUnprojectRoundTrip() {
