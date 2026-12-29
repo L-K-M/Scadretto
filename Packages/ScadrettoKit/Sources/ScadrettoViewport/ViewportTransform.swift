@@ -148,7 +148,10 @@ extension ViewportCamera {
                           sceneRadius: Double) -> ViewportTransform {
         let aspect = max(viewSize.width / max(viewSize.height, 1), 1e-6)
         let radius = max(sceneRadius, 1e-3)
-        let near = max(distance - 4 * radius, distance * 1e-4, 1e-3)
+        // At close zoom the usual near-plane floor can pass the focus
+        // plane, clipping the cursor target and breaking orthographic picks.
+        let nearFloor = min(1e-3, distance / 2)
+        let near = max(distance - 4 * radius, distance * 1e-4, nearFloor)
         let far = distance + 4 * radius
 
         let eye = self.eye - renderOrigin
