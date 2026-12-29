@@ -642,7 +642,7 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         mirroring = true
         var selection = requested ?? editor.selectedRange()
         if let patch, editor.textStorage?.length == patch.baseUTF16Length {
-            for delta in patch.replacements.sorted(by: { $0.range.location > $1.range.location }) {
+            for delta in patch.replacements.reversed() {
                 let replacement = NSAttributedString(string: delta.replacement, attributes: editor.typingAttributes)
                 editor.textStorage?.replaceCharacters(in: delta.range, with: replacement)
             }
@@ -675,11 +675,11 @@ final class SourceWindowController: NSWindowController, NSTextViewDelegate, NSSp
         return NSRange(location: change.range.location + inserted, length: 0)
     }
 
-    /// Follows a selection through every replacement of a transaction, in the
-    /// order the document applied them.
+    /// TextPatch stores ascending ranges in the original text. Follow them
+    /// from the end, just as we apply them, so earlier ranges stay valid.
     private static func follow(_ selection: NSRange, through changes: [TextDelta]) -> NSRange {
         var result = selection
-        for change in changes.sorted(by: { $0.range.location < $1.range.location }) {
+        for change in changes.reversed() {
             result = follow(result, through: change)
         }
         return result
