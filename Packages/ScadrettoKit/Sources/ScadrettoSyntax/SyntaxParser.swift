@@ -227,7 +227,14 @@ public actor SyntaxParser {
                 expressions.append(span)
             }
             if let kind = (type == "identifier" ? names[span.lowerBound] : nil) ?? classification(type) {
-                ranges.append(SyntaxRange(range: span, kind: kind))
+                // The grammar includes the CR in a line comment before LF.
+                // A range ending inside CRLF has no display offset.
+                var range = span
+                if type == "line_comment", !span.isEmpty, span.upperBound < source.count,
+                   source[span.upperBound - 1] == 0x0D, source[span.upperBound] == 0x0A {
+                    range = span.lowerBound..<(span.upperBound - 1)
+                }
+                ranges.append(SyntaxRange(range: range, kind: kind))
                 continue
             }
             if let named = nameRole(of: node, type: type, source: source, bomLength: bomLength) {
