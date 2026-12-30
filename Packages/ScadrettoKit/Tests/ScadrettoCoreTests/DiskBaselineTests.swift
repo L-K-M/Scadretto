@@ -83,6 +83,31 @@ private let later = Data("cube(3);\n".utf8)
     #expect(baseline.conflict == nil)
 }
 
+@Test func revertedTextIsNotReplacedWithoutAQuestion() {
+    var baseline = DiskBaseline(acknowledged: saved)
+    _ = baseline.observe(.bytes(external), local: edited)
+    baseline.revert(to: saved)
+    #expect(baseline.observe(.bytes(external), local: saved) == .none, "The kept conflict is still open")
+    #expect(baseline.conflict == .changed(external))
+    #expect(!baseline.allowsWrite(over: .bytes(external)))
+    #expect(baseline.observe(.bytes(later), local: saved) == .conflict(.changed(later)))
+
+    // Once that is settled, a document without edits takes external changes again.
+    baseline.approveOverwrite()
+    #expect(baseline.allowsWrite(over: .bytes(later)))
+    baseline.adopt(saved)
+    #expect(baseline.observe(.bytes(external), local: saved) == .reload(external))
+}
+
+@Test func aRevertWithoutAnExternalChangeNeedsNothing() {
+    var baseline = DiskBaseline(acknowledged: edited)   // autosaved
+    baseline.revert(to: saved)
+    #expect(baseline.observe(.bytes(edited), local: saved) == .none)
+    #expect(baseline.allowsWrite(over: .bytes(edited)))
+    baseline.adopt(saved)
+    #expect(baseline.observe(.bytes(external), local: saved) == .reload(external))
+}
+
 @Test func aFileThatReturnsWithOtherBytesIsANewDecision() {
     var baseline = DiskBaseline(acknowledged: saved)
     _ = baseline.observe(.missing, local: edited)
