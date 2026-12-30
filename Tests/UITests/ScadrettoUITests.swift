@@ -1404,6 +1404,47 @@ final class ScadrettoUITests: XCTestCase {
     }
 
     @MainActor
+    func testRevertAsksBeforeTakingAnotherProgramsVersion() throws {
+        let app = launch()
+        defer { app.terminate() }
+        let directory = try makeDirectory()
+        let url = directory.appending(path: "Reverted.scad")
+        let saved = Data("cube(1);\n".utf8)
+        try saved.write(to: url)
+
+        let editor = open(url, in: app)
+        editor.click()
+        editor.typeKey(.upArrow, modifierFlags: .command)
+        editor.typeText("// draft ")
+        waitForText("// draft cube(1);", in: editor)
+        let external = Data("cube(2);\n".utf8)
+        try external.write(to: url, options: .atomic)
+        let keep = app.sheets.buttons["Keep Editing"].firstMatch
+        XCTAssertTrue(keep.waitForExistence(timeout: 8), "Expected the external change sheet")
+        keep.click()
+
+        choose("Revert to Saved", from: "File", in: app)
+        let confirmation = app.sheets.buttons["Revert"].firstMatch
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5), "Expected Revert to ask first")
+        confirmation.click()
+        let overwrite = app.sheets.buttons["Overwrite"].firstMatch
+        XCTAssertTrue(overwrite.waitForExistence(timeout: 5), "Revert did not ask about the external change")
+        XCTAssertEqual(editor.value as? String, "cube(1);\n")
+        XCTAssertEqual(try Data(contentsOf: url), external)
+
+        // Leaving the question open keeps the text, also when Scadretto looks at the file again.
+        app.sheets.buttons["Cancel"].firstMatch.click()
+        choose("Hide Scadretto", from: "Scadretto", in: app)
+        app.activate()
+        settle(2)
+        XCTAssertEqual(editor.value as? String, "cube(1);\n")
+        choose("Save", from: "File", in: app)
+        XCTAssertTrue(overwrite.waitForExistence(timeout: 5), "Expected Save to ask before overwriting")
+        overwrite.click()
+        waitForFile(url, toEqual: saved, timeout: 5)
+    }
+
+    @MainActor
     func testClosingOrQuittingRightAfterTypingKeepsTheText() throws {
         // Autosave is ten minutes away, so only closing and quitting write these files.
         let app = launch()

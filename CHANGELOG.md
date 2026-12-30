@@ -24,6 +24,8 @@ All notable changes to this project are documented here. The format follows
 - Line comments keep their color in files with Windows line endings.
 - Zooming in very close no longer clips away the part of the model you zoom
   in on.
+- Revert to Saved asks before it takes another program's version of the file.
+  Without an autosave in between, it did so silently.
 
 ## [0.3.0] - 2026-12-18
 

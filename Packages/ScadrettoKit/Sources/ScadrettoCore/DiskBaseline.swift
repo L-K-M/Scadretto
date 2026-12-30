@@ -31,6 +31,9 @@ public struct DiskBaseline: Equatable, Sendable {
     /// The external version the user chose to overwrite. Any other version
     /// on disk needs a fresh decision.
     private var approved: Data?
+    /// The text Revert to Saved put back. The user asked for it, so another
+    /// version on disk does not replace it without a question.
+    private var reverted: Data?
 
     public init(acknowledged: Data?) {
         self.acknowledged = acknowledged
@@ -46,7 +49,7 @@ public struct DiskBaseline: Equatable, Sendable {
             return .none
         case .bytes(let bytes):
             // Reloading loses nothing; the app adopts the bytes once they load.
-            if local == acknowledged { return .reload(bytes) }
+            if local == acknowledged, local != reverted { return .reload(bytes) }
             return raise(.changed(bytes))
         case .missing:
             return raise(.removed)
@@ -76,7 +79,12 @@ public struct DiskBaseline: Equatable, Sendable {
         raise(.changed(bytes))
     }
 
-    /// Records bytes the document wrote, reloaded or reverted to.
+    /// Notes the text that Revert to Saved put back, before Save looks at the path.
+    public mutating func revert(to bytes: Data) {
+        reverted = bytes
+    }
+
+    /// Records bytes the document wrote or reloaded.
     public mutating func adopt(_ bytes: Data) {
         acknowledged = bytes
         settle()
@@ -92,5 +100,6 @@ public struct DiskBaseline: Equatable, Sendable {
     private mutating func settle() {
         conflict = nil
         approved = nil
+        reverted = nil
     }
 }

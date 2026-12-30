@@ -1231,6 +1231,7 @@ final class ScadrettoDocument: ScadrettoDocumentBase {
                 showEdited()
                 preview?.schedule(source.snapshot, fileURL: fileURL, immediate: true)
                 // Save looks at the path first, so an external change still gets its question.
+                io.withLock { $0.disk.revert(to: source.savedBytes) }
                 save(nil)
             } catch {
                 presentError(error)
